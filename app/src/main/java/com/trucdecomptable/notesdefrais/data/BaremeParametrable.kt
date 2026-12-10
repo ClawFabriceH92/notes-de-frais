@@ -60,6 +60,12 @@ internal object BaremeOfficiel {
     const val MOTO_BORNE1 = 3000
     const val MOTO_BORNE2 = 6000
 
+    /**
+     * Le cyclomoteur n'a que deux tranches : 0,315 €/km jusqu'à 3 000 km, puis
+     * 0,079 €/km + 711 € sans limite haute. Il n'y a pas de troisième borne.
+     */
+    const val CYCLO_BORNE1 = 3000
+
     val VOITURE_THERMIQUE = listOf(
         LigneBareme(3, 0.529, 0.316, 1065.0, 0.370),
         LigneBareme(4, 0.606, 0.340, 1330.0, 0.407),
@@ -90,11 +96,11 @@ internal object BaremeOfficiel {
 
     /** Le cyclomoteur n'a qu'une ligne : ni la puissance fiscale ni le CV ne changent le taux. */
     val CYCLO_THERMIQUE = listOf(
-        LigneBareme(Int.MAX_VALUE, 0.315, 0.079, 711.0, 0.198),
+        LigneBareme(Int.MAX_VALUE, 0.315, 0.079, 711.0, 0.0),
     )
 
     val CYCLO_ELECTRIQUE = listOf(
-        LigneBareme(Int.MAX_VALUE, 0.378, 0.095, 853.0, 0.238),
+        LigneBareme(Int.MAX_VALUE, 0.378, 0.095, 853.0, 0.0),
     )
 }
 
@@ -104,8 +110,9 @@ data class BaremePersonnalise(
     val voitureBorne2: Int = BaremeOfficiel.VOITURE_BORNE2,
     val motoBorne1: Int = BaremeOfficiel.MOTO_BORNE1,
     val motoBorne2: Int = BaremeOfficiel.MOTO_BORNE2,
-    val cycloBorne1: Int = BaremeOfficiel.MOTO_BORNE1,
-    val cycloBorne2: Int = BaremeOfficiel.MOTO_BORNE2,
+    val cycloBorne1: Int = BaremeOfficiel.CYCLO_BORNE1,
+    /** Sans objet : le cyclomoteur n'a que deux tranches, aucune borne haute. */
+    val cycloBorne2: Int = 0,
     val voitureThermique: List<LigneBareme> = BaremeOfficiel.VOITURE_THERMIQUE,
     val voitureElectrique: List<LigneBareme> = BaremeOfficiel.VOITURE_ELECTRIQUE,
     val motoThermique: List<LigneBareme> = BaremeOfficiel.MOTO_THERMIQUE,
@@ -157,9 +164,9 @@ data class BaremePersonnalise(
         if (annee !in 1000..9999) {
             liste += "L'année du barème doit être saisie sur 4 chiffres (par exemple 2026)."
         }
-        controleBornes("Voiture", voitureBorne1, voitureBorne2, liste)
-        controleBornes("Moto", motoBorne1, motoBorne2, liste)
-        controleBornes("Cyclomoteur", cycloBorne1, cycloBorne2, liste)
+        controleBornes("Voiture", CategorieVehicule.VOITURE, voitureBorne1, voitureBorne2, liste)
+        controleBornes("Moto", CategorieVehicule.MOTO, motoBorne1, motoBorne2, liste)
+        controleBornes("Cyclomoteur", CategorieVehicule.CYCLO, cycloBorne1, cycloBorne2, liste)
         controleLignes("Voiture", CategorieVehicule.VOITURE, voitureThermique, "thermique", liste)
         controleLignes("Voiture", CategorieVehicule.VOITURE, voitureElectrique, "électrique", liste)
         controleLignes("Moto", CategorieVehicule.MOTO, motoThermique, "thermique", liste)
@@ -171,9 +178,16 @@ data class BaremePersonnalise(
 
     fun valide(): Boolean = erreurs().isEmpty()
 
-    private fun controleBornes(nom: String, borne1: Int, borne2: Int, liste: MutableList<String>) {
+    private fun controleBornes(
+        nom: String,
+        categorie: CategorieVehicule,
+        borne1: Int,
+        borne2: Int,
+        liste: MutableList<String>,
+    ) {
         if (borne1 <= 0) liste += "$nom : la première borne doit être supérieure à 0 km."
-        if (borne2 <= borne1) {
+        // Un barème à deux tranches n'a pas de seconde borne : ne pas la juger.
+        if (categorie.tranches >= 3 && borne2 <= borne1) {
             liste += "$nom : les bornes doivent être croissantes (la seconde doit dépasser la première)."
         }
     }
@@ -198,7 +212,11 @@ data class BaremePersonnalise(
             if (ligne.cvMax != Int.MAX_VALUE) precedent = ligne.cvMax
             controleCoef("$nom $libelle ($energie)", "1re tranche", ligne.coef1, liste)
             controleCoef("$nom $libelle ($energie)", "2e tranche", ligne.coef2, liste)
-            controleCoef("$nom $libelle ($energie)", "3e tranche", ligne.coef3, liste)
+            // Le cyclomoteur s'arrête à deux tranches : son coefficient de
+            // 3e tranche n'existe pas et n'est donc pas contrôlé.
+            if (categorie.tranches >= 3) {
+                controleCoef("$nom $libelle ($energie)", "3e tranche", ligne.coef3, liste)
+            }
             if (ligne.forfait2 < 0) {
                 liste += "$nom $libelle ($energie) : le forfait de la 2e tranche ne peut pas être négatif."
             }
@@ -272,8 +290,8 @@ data class BaremePersonnalise(
                 voitureBorne2 = voiture.optInt("borne2", BaremeOfficiel.VOITURE_BORNE2),
                 motoBorne1 = moto.optInt("borne1", BaremeOfficiel.MOTO_BORNE1),
                 motoBorne2 = moto.optInt("borne2", BaremeOfficiel.MOTO_BORNE2),
-                cycloBorne1 = cyclo.optInt("borne1", BaremeOfficiel.MOTO_BORNE1),
-                cycloBorne2 = cyclo.optInt("borne2", BaremeOfficiel.MOTO_BORNE2),
+                cycloBorne1 = cyclo.optInt("borne1", BaremeOfficiel.CYCLO_BORNE1),
+                cycloBorne2 = cyclo.optInt("borne2", 0),
                 voitureThermique = voitureThermique,
                 voitureElectrique = voitureElectrique,
                 motoThermique = motoThermique,
