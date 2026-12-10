@@ -341,11 +341,7 @@ data class Depense(
 
     /** Amount in euros, or null when a foreign amount has no exchange rate. */
     val montantEurCentimes: Long?
-        get() = when {
-            devise.equals("EUR", ignoreCase = true) -> montantCentimes
-            tauxChange != null && tauxChange > 0.0 -> convertirEnEuros(montantCentimes, tauxChange)
-            else -> null
-        }
+        get() = enEuros(montantCentimes)
 
     val montantTtc: BigDecimal get() = BigDecimal(montantCentimes).movePointLeft(2)
 
@@ -364,6 +360,27 @@ data class Depense(
             val tva = tvaCentimes ?: return null
             return montantCentimes - tva
         }
+
+    /**
+     * HT et TVA ramenés en euros, comme [montantEurCentimes].
+     *
+     * Une note en devise étrangère a un HT et une TVA exprimés dans cette
+     * devise : les additionner tels quels dans un récap « HT EUR » / « TVA EUR »
+     * donnerait un HT supérieur au TTC (100 $ à 1,1205 valent 89,25 € mais
+     * 90,91 $ de HT). Null quand la devise n'a pas de parité : la colonne reste
+     * vide, comme le montant EUR, plutôt que d'afficher un faux euro.
+     */
+    val tvaEurCentimes: Long?
+        get() = tvaCentimes?.let { enEuros(it) }
+
+    val htEurCentimes: Long?
+        get() = htCentimes?.let { enEuros(it) }
+
+    private fun enEuros(centimes: Long): Long? = when {
+        devise.equals("EUR", ignoreCase = true) -> centimes
+        tauxChange != null && tauxChange > 0.0 -> convertirEnEuros(centimes, tauxChange)
+        else -> null
+    }
 }
 
 /** Rounded conversion, kept pure so it can be unit tested. */

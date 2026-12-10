@@ -644,9 +644,12 @@ object ExportManager {
             if (eur != null && d.refacturable) totalRefacturable += eur
             totalKm += d.distanceKm ?: 0
             if (justificatif.noms.isNotEmpty()) nbJustificatifs++
-            val tva = d.tvaCentimes?.let { it / 100.0 }
+            // HT et TVA dans la devise de la dépense : les colonnes s'appellent
+            // « HT EUR » et « TVA EUR », il faut donc les convertir comme le
+            // montant (sinon un HT en dollars dépasse le TTC en euros).
+            val tva = d.tvaEurCentimes?.let { it / 100.0 }
             if (tva != null) totalTva += tva
-            val ht = d.htCentimes?.let { it / 100.0 }
+            val ht = d.htEurCentimes?.let { it / 100.0 }
             val courant = parType[d.typeDepense] ?: Triple(0, 0.0, 0.0)
             parType[d.typeDepense] = Triple(courant.first + 1, courant.second + (eur ?: 0.0), courant.third + (tva ?: 0.0))
             val cle = d.moyenPaiement.ifBlank { "non renseigné" }
