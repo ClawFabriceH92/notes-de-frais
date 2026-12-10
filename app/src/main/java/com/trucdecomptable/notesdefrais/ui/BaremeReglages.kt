@@ -127,15 +127,26 @@ fun BlocBaremeKm(
                 chiffresSeulement = true,
                 modifier = Modifier.weight(1f),
             )
-            ChampNombre(
-                valeur = borne2,
-                libelle = "2e borne (km)",
-                onValeur = { texte ->
-                    borne2 = texte
-                    publier(nouvelleBorne2 = texte)
-                },
-                chiffresSeulement = true,
-                modifier = Modifier.weight(1f),
+            if (categorie.tranches >= 3) {
+                ChampNombre(
+                    valeur = borne2,
+                    libelle = "2e borne (km)",
+                    onValeur = { texte ->
+                        borne2 = texte
+                        publier(nouvelleBorne2 = texte)
+                    },
+                    chiffresSeulement = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (categorie.tranches < 3) {
+            // Ne pas laisser croire à une troisième tranche qui n'existe pas
+            // dans le barème officiel du cyclomoteur.
+            Text(
+                "Cyclomoteur : deux tranches seulement. Au-delà de ${borne1.ifBlank { "3 000" }} km, " +
+                    "le coefficient et le forfait de 2e tranche s'appliquent sans limite haute.",
+                style = MaterialTheme.typography.bodySmall,
             )
         }
 
@@ -180,12 +191,15 @@ fun BlocBaremeKm(
                         onValeur = { texte -> lignes = lignes.maj(index) { it.copy(forfait2 = texte) }; publier() },
                         modifier = Modifier.weight(1f),
                     )
-                    ChampNombre(
-                        valeur = ligne.coef3,
-                        libelle = "Coef. 3e tranche",
-                        onValeur = { texte -> lignes = lignes.maj(index) { it.copy(coef3 = texte) }; publier() },
-                        modifier = Modifier.weight(1f),
-                    )
+                    // Pas de 3e tranche pour un barème qui n'en a que deux.
+                    if (categorie.tranches >= 3) {
+                        ChampNombre(
+                            valeur = ligne.coef3,
+                            libelle = "Coef. 3e tranche",
+                            onValeur = { texte -> lignes = lignes.maj(index) { it.copy(coef3 = texte) }; publier() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

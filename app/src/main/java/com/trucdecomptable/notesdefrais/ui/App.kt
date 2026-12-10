@@ -381,7 +381,9 @@ private fun RacineContenu(
             vm.signaler("Aucun justificatif lisible pour ${profil.nom}.")
             return
         }
-        Diag.record("mailto", "envoi de ${fichiers.size} PDF à $adresse")
+        // L'adresse du destinataire est une donnée personnelle : elle n'a rien
+        // à faire dans logcat, que les outils de diagnostic peuvent lire.
+        Diag.record("mailto", "envoi de ${fichiers.size} PDF")
         partagerPlusieurs(
             fichiers = fichiers,
             type = "application/pdf",
@@ -598,7 +600,7 @@ private fun RacineContenu(
                 onEnvoyerPdf = vm::envoyerJustificatifsPdf,
                 onAlleger = vm::allegerJustificatifs,
                 emailJustificatifs = profils.firstOrNull { it.id == courant.profilId }
-                    ?.emailDestinataire?.takeIf { it.isNotBlank() }
+                    ?.adresseEnvoi?.takeIf { it.isNotBlank() }
                     ?: parametres.emailDestinataire.takeIf { it.isNotBlank() },
                 onOuvrirDepense = { depense ->
                     val piece = depense.tousLesFichiers.firstOrNull()

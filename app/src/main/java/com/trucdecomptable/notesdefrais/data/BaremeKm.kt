@@ -4,10 +4,15 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
 
-enum class CategorieVehicule(val label: String) {
-    VOITURE("Voiture"),
-    MOTO("Moto / scooter"),
-    CYCLO("Cyclomoteur"),
+enum class CategorieVehicule(val label: String, val tranches: Int) {
+    VOITURE("Voiture", 3),
+    MOTO("Moto / scooter", 3),
+
+    /**
+     * Le cyclomoteur n'a que deux tranches dans le barème officiel : jusqu'à
+     * 3 000 km, puis un coefficient et un forfait sans limite haute.
+     */
+    CYCLO("Cyclomoteur", 2),
 }
 
 /**
@@ -30,7 +35,10 @@ object BaremeKm {
     const val ANNEE = BaremeOfficiel.ANNEE
 
     /**
-     * Three brackets: up to [borne1] km, up to [borne2] km, then beyond.
+     * Two brackets up to [borne1] and [borne2], then a third one — sauf pour
+     * les barèmes qui n'en ont que deux (cyclomoteur), où [coef3] vaut null et
+     * la seconde tranche va jusqu'à l'infini.
+     *
      * Each bracket is `coef * d + forfait`.
      */
     data class Grille(
@@ -40,13 +48,16 @@ object BaremeKm {
         val forfait1: Double,
         val coef2: Double,
         val forfait2: Double,
-        val coef3: Double,
+        /** Coefficient de la 3e tranche ; null quand le barème n'en a que deux. */
+        val coef3: Double?,
         val forfait3: Double,
     ) {
         fun montantEuros(distance: Int): Double = when {
             distance <= 0 -> 0.0
             distance <= borne1 -> coef1 * distance + forfait1
-            distance <= borne2 -> coef2 * distance + forfait2
+            // Deux tranches : au-delà de la première borne, c'est le couple
+            // coef2/forfait2 qui s'applique sans limite haute.
+            coef3 == null || distance <= borne2 -> coef2 * distance + forfait2
             else -> coef3 * distance + forfait3
         }
     }
@@ -73,7 +84,9 @@ object BaremeKm {
             forfait1 = 0.0,
             coef2 = ligne.coef2,
             forfait2 = ligne.forfait2,
-            coef3 = ligne.coef3,
+            // Un barème à deux tranches (cyclomoteur) n'a pas de coefficient
+            // de 3e tranche : la valeur stockée est ignorée, pas appliquée.
+            coef3 = ligne.coef3.takeIf { categorie.tranches >= 3 },
             forfait3 = 0.0,
         )
     }
@@ -119,10 +132,12 @@ object BaremeKm {
             CategorieVehicule.MOTO -> "moto ${puissanceFiscale.coerceAtLeast(1)} CV"
             CategorieVehicule.CYCLO -> "cyclomoteur"
         } + if (electrique) " électrique" else ""
+        val troisieme = grille.coef3
         val formule = when {
             apres <= grille.borne1 -> "${pourcent(grille.coef1)} × distance"
-            apres <= grille.borne2 -> "(${pourcent(grille.coef2)} × distance) + ${euros(grille.forfait2)}"
-            else -> "${pourcent(grille.coef3)} × distance"
+            troisieme == null || apres <= grille.borne2 ->
+                "(${pourcent(grille.coef2)} × distance) + ${euros(grille.forfait2)}"
+            else -> "${pourcent(troisieme)} × distance"
         }
         return "Barème ${bareme.annee} · $libelle · $distanceKm km (cumul annuel $apres km) · $formule"
     }

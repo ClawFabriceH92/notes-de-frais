@@ -4,6 +4,7 @@ import com.trucdecomptable.notesdefrais.data.BaremeKm
 import com.trucdecomptable.notesdefrais.data.BaremePersonnalise
 import com.trucdecomptable.notesdefrais.data.CategorieVehicule
 import com.trucdecomptable.notesdefrais.data.CumulAnnuelKm
+import com.trucdecomptable.notesdefrais.data.LigneBareme
 import com.trucdecomptable.notesdefrais.data.Parametres
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -71,6 +72,39 @@ class BaremeKmTest {
         assertEquals(centimes(315.0), BaremeKm.indemniteCentimes(1000, 0, CategorieVehicule.CYCLO, 1, false))
         // Moto électrique : 0,474 €/km dans la première tranche
         assertEquals(centimes(474.0), BaremeKm.indemniteCentimes(1000, 0, CategorieVehicule.MOTO, 1, true))
+    }
+
+    /**
+     * Régression : le barème cyclomoteur n'a que deux tranches (0,315 €/km
+     * jusqu'à 3 000 km, puis 0,079 €/km + 711 €). Le code en appliquait une
+     * troisième inventée à 0,198 €/km au-delà de 6 000 km : +122 € sur un
+     * trajet de 2 000 km après 5 000 km cumulés, +479 € sur 10 000 km.
+     */
+    @Test
+    fun `cyclomoteur - deux tranches seulement au dela de 3000 km`() {
+        // Première tranche : 3 000 × 0,315 = 945 €.
+        assertEquals(centimes(945.0), BaremeKm.indemniteCentimes(3000, 0, CategorieVehicule.CYCLO, 1, false))
+        // Au-delà : 0,079 × 10 000 + 711 = 1 501 € (et non 1 980 €).
+        assertEquals(centimes(1501.0), BaremeKm.indemniteCentimes(10000, 0, CategorieVehicule.CYCLO, 1, false))
+        // Trajet de 2 000 km après 5 000 km cumulés : différence des deux
+        // totaux annuels, soit 158 € (et non 396 €).
+        assertEquals(centimes(158.0), BaremeKm.indemniteCentimes(2000, 5000, CategorieVehicule.CYCLO, 1, false))
+        // Électrique : 0,095 × 10 000 + 853 = 1 803 €.
+        assertEquals(centimes(1803.0), BaremeKm.indemniteCentimes(10000, 0, CategorieVehicule.CYCLO, 1, true))
+
+        // Un coefficient de 3e tranche resté dans un barème enregistré par une
+        // ancienne version est ignoré, pas appliqué.
+        val ancien = BaremePersonnalise.OFFICIEL.copy(
+            cycloBorne2 = 6000,
+            cycloThermique = listOf(LigneBareme(Int.MAX_VALUE, 0.315, 0.079, 711.0, 0.198)),
+        )
+        assertEquals(centimes(1501.0), BaremeKm.indemniteCentimes(10000, 0, CategorieVehicule.CYCLO, 1, false, ancien))
+        assertTrue(ancien.valide())
+
+        // L'explication ne cite plus de formule de 3e tranche.
+        val texte = BaremeKm.explication(2000, 5000, CategorieVehicule.CYCLO, 1, false)
+        assertTrue(texte.contains("0,079"))
+        assertTrue(!texte.contains("0,198"))
     }
 
     @Test

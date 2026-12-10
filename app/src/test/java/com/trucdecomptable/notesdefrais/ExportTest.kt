@@ -143,6 +143,66 @@ class ExportTest {
     }
 
     /**
+     * Régression : les colonnes « HT EUR » et « TVA EUR » du récap gardaient la
+     * devise de la dépense. Une note de 100,00 $ à 1,1205 sortait à 89,25 € de
+     * TTC mais 90,91 de HT : un HT supérieur au TTC dans le classeur remis à la
+     * comptabilité, et une TVA récupérable fausse.
+     */
+    @Test
+    fun `recap - HT et TVA des devises sont convertis en euros`() {
+        val depense = Depense(
+            projetId = 1, date = "2026-10-12", montantCentimes = 10000, devise = "USD",
+            tauxChange = 1.1205, tvaTauxBp = 1000, type = TypeDepense.HOTEL.name,
+        )
+        // En dollars : 9,09 $ de TVA sur 100,00 $.
+        assertEquals(909L, depense.tvaCentimes)
+        assertEquals(9091L, depense.htCentimes)
+        // En euros : 8,11 € de TVA, 81,13 € de HT pour 89,25 € de TTC.
+        assertEquals(8925L, depense.montantEurCentimes)
+        assertEquals(811L, depense.tvaEurCentimes)
+        assertEquals(8113L, depense.htEurCentimes)
+        assertTrue(depense.htEurCentimes!! < depense.montantEurCentimes!!)
+        // Sans parité, pas de faux euro : la colonne reste vide comme le TTC.
+        assertNull(depense.copy(tauxChange = null).tvaEurCentimes)
+        assertNull(depense.copy(tauxChange = null).htEurCentimes)
+
+        val projet = Projet(id = 1, nom = "Mission New York")
+        val sortie = ByteArrayOutputStream()
+        XlsxWriter().ecrire(ExportManager.feuilles(projet, listOf(depense)), sortie)
+        val feuilles = feuillesDuClasseur(sortie.toByteArray())
+        val detail = feuilles.getValue("xl/worksheets/sheet1.xml")
+        val synthese = feuilles.getValue("xl/worksheets/sheet2.xml")
+
+        // Colonnes U (HT EUR) et V (TVA EUR) de la ligne de la dépense.
+        assertEquals("81.13", valeurCellule(detail, "U", 2))
+        assertEquals("8.11", valeurCellule(detail, "V", 2))
+        // Et le total « Dont TVA » de la synthèse somme la valeur convertie.
+        assertEquals("8.11", valeurApresLibelle(synthese, "Dont TVA"))
+    }
+
+    private fun feuillesDuClasseur(octets: ByteArray): Map<String, String> {
+        val feuilles = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(octets)).use { zip ->
+            var entree = zip.nextEntry
+            while (entree != null) {
+                feuilles[entree.name] = zip.readBytes().toString(Charsets.UTF_8)
+                zip.closeEntry()
+                entree = zip.nextEntry
+            }
+        }
+        return feuilles
+    }
+
+    private fun valeurCellule(feuille: String, colonne: String, ligne: Int): String? =
+        Regex("""<c r="${colonne}$ligne"[^>]*><v>([^<]*)</v></c>""")
+            .find(feuille)?.groupValues?.get(1)
+
+    /** Valeur de la cellule qui suit un libellé (« Dont TVA » → 8.11). */
+    private fun valeurApresLibelle(feuille: String, libelle: String): String? =
+        feuille.split("<row ").firstOrNull { it.contains(libelle) }
+            ?.let { Regex("""<v>([^<]*)</v>""").find(it)?.groupValues?.get(1) }
+
+    /**
      * Régression : le classeur est lui-même un ZIP. Écrit directement dans une
      * entrée du ZIP d'export, il refermait le flux parent, et l'entrée suivante
      * échouait avec « Stream closed » : aucun export ne sortait.

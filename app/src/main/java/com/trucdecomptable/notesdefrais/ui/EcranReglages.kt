@@ -47,6 +47,7 @@ import com.trucdecomptable.notesdefrais.data.AnnuaireEntreprises
 import com.trucdecomptable.notesdefrais.data.CategorieVehicule
 import com.trucdecomptable.notesdefrais.data.Parametres
 import com.trucdecomptable.notesdefrais.data.Profil
+import com.trucdecomptable.notesdefrais.export.EnvoiMailto
 import kotlinx.coroutines.launch
 
 /**
@@ -177,6 +178,7 @@ fun EcranReglages(
                 { email = it },
                 label = { Text("Email où envoyer les justificatifs (par défaut)") },
                 singleLine = true,
+                isError = email.isNotBlank() && !EnvoiMailto.adresseValide(email),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -470,7 +472,19 @@ fun EcranReglages(
             Button(
                 onClick = {
                     val parametres = courant()
-                    val erreurs = parametres.baremeKm.erreurs()
+                    val erreurs = parametres.baremeKm.erreurs().toMutableList()
+                    // Le champ est libre à la saisie, mais une adresse
+                    // inutilisable ne doit pas être enregistrée : l'export
+                    // complet partirait dans le vide, sans erreur visible.
+                    if (parametres.emailDestinataire.isNotBlank() &&
+                        !EnvoiMailto.adresseValide(parametres.emailDestinataire)
+                    ) {
+                        erreurs += "Adresse e-mail des justificatifs invalide."
+                    }
+                    // Même contrôle pour un SIRET resté d'une ancienne version.
+                    if (parametres.siret.isNotBlank() && !AnnuaireEntreprises.valide(parametres.siret)) {
+                        erreurs += "SIRET : 14 chiffres et clé de Luhn attendus."
+                    }
                     if (erreurs.isEmpty()) {
                         erreursBareme = emptyList()
                         onEnregistrer(parametres)
@@ -664,6 +678,7 @@ private fun DialogueProfil(
                     onValueChange = { email = it },
                     label = { Text("Email où envoyer les justificatifs (PDF)") },
                     singleLine = true,
+                    isError = email.isNotBlank() && !EnvoiMailto.adresseValide(email),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -673,6 +688,7 @@ private fun DialogueProfil(
                     onValueChange = { mailto = it },
                     label = { Text("Mailto (envoi rapide, sans note de frais)") },
                     singleLine = true,
+                    isError = mailto.isNotBlank() && !EnvoiMailto.adresseValide(mailto),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -789,7 +805,12 @@ private fun DialogueProfil(
         },
         confirmButton = {
             TextButton(
-                enabled = nom.isNotBlank(),
+                // Le SIRET est annoncé « vérifié par sa clé » : il doit donc
+                // l'être vraiment à l'enregistrement, comme les adresses.
+                enabled = nom.isNotBlank() &&
+                    (siret.isBlank() || AnnuaireEntreprises.valide(siret)) &&
+                    (email.isBlank() || EnvoiMailto.adresseValide(email)) &&
+                    (mailto.isBlank() || EnvoiMailto.adresseValide(mailto)),
                 onClick = {
                     onValider(
                         initial.copy(
