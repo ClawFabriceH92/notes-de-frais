@@ -2,6 +2,7 @@ package com.trucdecomptable.notesdefrais.data
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 
 enum class CategorieVehicule(val label: String) {
     VOITURE("Voiture"),
@@ -10,20 +11,23 @@ enum class CategorieVehicule(val label: String) {
 }
 
 /**
- * Barème kilométrique fiscal, valeur 2026 (inchangé depuis 2023, source
- * economie.gouv.fr et URSSAF, article 6 B de l'annexe IV au CGI).
+ * Barème kilométrique fiscal. Les valeurs officielles (economie.gouv.fr et
+ * URSSAF, article 6 B de l'annexe IV au CGI, inchangées depuis 2023) sont
+ * portées par [BaremePersonnalise.OFFICIEL] : elles servent de défaut, et le
+ * barème saisi dans le paramétrage prend le relais quand il existe.
  *
  * The rate depends on the distance driven over the WHOLE year, not on one trip,
  * so the amount of a trip is the marginal difference between the yearly total
  * before and after it. That avoids the jump an "apply the bracket rate" version
  * produces when a trip crosses the 5 000 km line.
  *
- * Véhicules électriques : majoration de 20 % appliquée par le barème officiel
- * (les coefficients ci-dessous sont déjà les coefficients majorés).
+ * Véhicules électriques : majoration de 20 % déjà comprise dans les
+ * coefficients de la table « électrique » du barème.
  */
 object BaremeKm {
 
-    const val ANNEE = 2026
+    /** Année du barème officiel livré ; celle du paramétrage peut différer. */
+    const val ANNEE = BaremeOfficiel.ANNEE
 
     /**
      * Three brackets: up to [borne1] km, up to [borne2] km, then beyond.
@@ -47,93 +51,31 @@ object BaremeKm {
         }
     }
 
-    /** One row of the official table: the CV ceiling, then the three brackets. */
-    data class Ligne(
-        val cvMax: Int,
-        val coef1: Double,
-        val coef2: Double,
-        val forfait2: Double,
-        val coef3: Double,
-    )
-
-    private val voitureThermique = listOf(
-        Ligne(3, 0.529, 0.316, 1065.0, 0.370),
-        Ligne(4, 0.606, 0.340, 1330.0, 0.407),
-        Ligne(5, 0.636, 0.357, 1395.0, 0.427),
-        Ligne(6, 0.665, 0.374, 1457.0, 0.447),
-        Ligne(Int.MAX_VALUE, 0.697, 0.394, 1515.0, 0.470),
-    )
-
-    private val voitureElectrique = listOf(
-        Ligne(3, 0.635, 0.379, 1278.0, 0.444),
-        Ligne(4, 0.727, 0.408, 1596.0, 0.488),
-        Ligne(5, 0.763, 0.428, 1674.0, 0.512),
-        Ligne(6, 0.798, 0.449, 1748.0, 0.536),
-        Ligne(Int.MAX_VALUE, 0.836, 0.473, 1818.0, 0.564),
-    )
-
-    private val motoThermique = listOf(
-        Ligne(2, 0.395, 0.099, 891.0, 0.248),
-        Ligne(5, 0.468, 0.082, 1158.0, 0.275),
-        Ligne(Int.MAX_VALUE, 0.606, 0.079, 1583.0, 0.343),
-    )
-
-    private val motoElectrique = listOf(
-        Ligne(2, 0.474, 0.119, 1069.0, 0.298),
-        Ligne(5, 0.562, 0.098, 1390.0, 0.330),
-        Ligne(Int.MAX_VALUE, 0.727, 0.095, 1900.0, 0.412),
-    )
-
-    private const val CYCLO_COEF1 = 0.315
-    private const val CYCLO_COEF2 = 0.079
-    private const val CYCLO_FORFAIT2 = 711.0
-    private const val CYCLO_COEF3 = 0.198
-
-    private const val CYCLO_ELEC_COEF1 = 0.378
-    private const val CYCLO_ELEC_COEF2 = 0.095
-    private const val CYCLO_ELEC_FORFAIT2 = 853.0
-    private const val CYCLO_ELEC_COEF3 = 0.238
-
-    /** The grid that applies to a vehicle. */
-    fun grille(categorie: CategorieVehicule, puissanceFiscale: Int, electrique: Boolean): Grille {
+    /** The grid that applies to a vehicle, read from [bareme]. */
+    fun grille(
+        categorie: CategorieVehicule,
+        puissanceFiscale: Int,
+        electrique: Boolean,
+        bareme: BaremePersonnalise = BaremePersonnalise.OFFICIEL,
+    ): Grille {
         val cv = puissanceFiscale.coerceAtLeast(1)
-        return when (categorie) {
-            CategorieVehicule.VOITURE -> {
-                val table = if (electrique) voitureElectrique else voitureThermique
-                val ligne = table.first { cv <= it.cvMax }
-                Grille(
-                    borne1 = 5000,
-                    borne2 = 20000,
-                    coef1 = ligne.coef1,
-                    forfait1 = 0.0,
-                    coef2 = ligne.coef2,
-                    forfait2 = ligne.forfait2,
-                    coef3 = ligne.coef3,
-                    forfait3 = 0.0,
-                )
-            }
-
-            CategorieVehicule.MOTO -> {
-                val table = if (electrique) motoElectrique else motoThermique
-                val ligne = table.first { cv <= it.cvMax }
-                Grille(
-                    borne1 = 3000,
-                    borne2 = 6000,
-                    coef1 = ligne.coef1,
-                    forfait1 = 0.0,
-                    coef2 = ligne.coef2,
-                    forfait2 = ligne.forfait2,
-                    coef3 = ligne.coef3,
-                    forfait3 = 0.0,
-                )
-            }
-
-            CategorieVehicule.CYCLO -> if (electrique) {
-                Grille(3000, 6000, CYCLO_ELEC_COEF1, 0.0, CYCLO_ELEC_COEF2, CYCLO_ELEC_FORFAIT2, CYCLO_ELEC_COEF3, 0.0)
-            } else {
-                Grille(3000, 6000, CYCLO_COEF1, 0.0, CYCLO_COEF2, CYCLO_FORFAIT2, CYCLO_COEF3, 0.0)
-            }
-        }
+        val lignes = bareme.lignes(categorie, electrique)
+        // La dernière ligne couvre « et plus » ; le repli ne sert qu'à un
+        // barème incomplet, que la validation du paramétrage refuse déjà.
+        val ligne = lignes.firstOrNull { cv <= it.cvMax }
+            ?: lignes.lastOrNull()
+            ?: BaremePersonnalise.OFFICIEL.lignes(categorie, electrique).last()
+        val (borne1, borne2) = bareme.bornes(categorie)
+        return Grille(
+            borne1 = borne1,
+            borne2 = borne2,
+            coef1 = ligne.coef1,
+            forfait1 = 0.0,
+            coef2 = ligne.coef2,
+            forfait2 = ligne.forfait2,
+            coef3 = ligne.coef3,
+            forfait3 = 0.0,
+        )
     }
 
     /**
@@ -147,9 +89,10 @@ object BaremeKm {
         categorie: CategorieVehicule,
         puissanceFiscale: Int,
         electrique: Boolean,
+        bareme: BaremePersonnalise = BaremePersonnalise.OFFICIEL,
     ): Long {
         if (distanceKm <= 0) return 0L
-        val grille = grille(categorie, puissanceFiscale, electrique)
+        val grille = grille(categorie, puissanceFiscale, electrique, bareme)
         // Round each total to the cent before subtracting: 0.470 × 25 000 lands
         // on 11 749,999… in binary floating point, which would lose a cent.
         val avant = enCentimes(grille.montantEuros(cumulAnnuelKm.coerceAtLeast(0)))
@@ -167,8 +110,9 @@ object BaremeKm {
         categorie: CategorieVehicule,
         puissanceFiscale: Int,
         electrique: Boolean,
+        bareme: BaremePersonnalise = BaremePersonnalise.OFFICIEL,
     ): String {
-        val grille = grille(categorie, puissanceFiscale, electrique)
+        val grille = grille(categorie, puissanceFiscale, electrique, bareme)
         val apres = cumulAnnuelKm + distanceKm
         val libelle = when (categorie) {
             CategorieVehicule.VOITURE -> "voiture ${puissanceFiscale.coerceAtLeast(1)} CV"
@@ -180,8 +124,24 @@ object BaremeKm {
             apres <= grille.borne2 -> "(${pourcent(grille.coef2)} × distance) + ${euros(grille.forfait2)}"
             else -> "${pourcent(grille.coef3)} × distance"
         }
-        return "Barème $ANNEE · $libelle · $distanceKm km (cumul annuel $apres km) · $formule"
+        return "Barème ${bareme.annee} · $libelle · $distanceKm km (cumul annuel $apres km) · $formule"
     }
+
+    /**
+     * Avertissement non bloquant quand le barème paramétré est plus ancien que
+     * l'année du trajet. Rend null quand tout est à jour : l'appelant n'affiche
+     * alors rien.
+     */
+    fun avertissementAnnee(bareme: BaremePersonnalise, anneeTrajet: Int): String? {
+        if (anneeTrajet <= 0 || bareme.annee >= anneeTrajet) return null
+        return "Barème ${bareme.annee} utilisé pour un trajet de $anneeTrajet : " +
+            "mettez à jour le barème dans le paramétrage."
+    }
+
+    /** Année civile du trajet, celle du jour si la date n'est pas encore lisible. */
+    fun anneeDuTrajet(dateIso: String?): Int =
+        runCatching { LocalDate.parse(dateIso.orEmpty().trim()).year }
+            .getOrDefault(CumulAnnuelKm.anneeCourante())
 
     private fun pourcent(coef: Double): String =
         String.format(java.util.Locale.FRANCE, "%.3f €/km", coef)

@@ -719,6 +719,9 @@ private fun LigneDepense(
                     maxLines = 1,
                 )
                 val details = listOfNotNull(
+                    // La ville d'abord : c'est le lieu de la dépense, ce qu'un
+                    // contrôle demande en premier.
+                    depense.ville.takeIf { it.isNotBlank() },
                     depense.organisme.takeIf { it.isNotBlank() },
                     depense.moyenPaiement.takeIf { it.isNotBlank() },
                     depense.participants.takeIf { it.isNotBlank() },

@@ -81,11 +81,12 @@ class OrganismeTest {
         ).first()
 
         val entetes = detail.lignes[0].map { it.texte }
-        assertEquals("Organisme", entetes[6])
-        assertEquals("Paiement", entetes[5])
-        assertEquals("Sens", entetes[7])
+        // Colonne 2 = Ville depuis la v1.24.0 : Organisme passe en 7.
+        assertEquals("Organisme", entetes[7])
+        assertEquals("Paiement", entetes[6])
+        assertEquals("Sens", entetes[8])
 
-        assertEquals("FOROM", detail.lignes[1][6].texte)
-        assertEquals("", detail.lignes[2][6].texte.orEmpty())
+        assertEquals("FOROM", detail.lignes[1][7].texte)
+        assertEquals("", detail.lignes[2][7].texte.orEmpty())
     }
 }

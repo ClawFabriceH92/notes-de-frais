@@ -89,6 +89,7 @@ object FeuilleDeRoutePdf {
                 add("Date du déplacement" to runCatching {
                     LocalDate.parse(depense.date).format(formatDate)
                 }.getOrDefault(depense.date))
+                if (depense.ville.isNotBlank()) add("Ville" to depense.ville)
                 if (depense.trajet.isNotBlank()) add("Trajet" to depense.trajet)
                 add("Distance" to "$distance km (aller-retour si indiqué)")
                 add("Véhicule" to buildString {
@@ -108,14 +109,32 @@ object FeuilleDeRoutePdf {
             y += 16f
             canvas.drawText("Calcul de l'indemnité", marge, y, gras)
             y += 18f
+            val anneeTrajet = BaremeKm.anneeDuTrajet(depense.date)
             val explication = BaremeKm.explication(
                 distanceKm = distance,
-                cumulAnnuelKm = parametres.kmAnnuels,
+                cumulAnnuelKm = com.trucdecomptable.notesdefrais.data.CumulAnnuelKm.pourTrajet(
+                    parametres.kmAnnuels,
+                    parametres.kmAnnee,
+                    anneeTrajet,
+                ),
                 categorie = categorie,
                 puissanceFiscale = cv,
                 electrique = parametres.electrique,
+                bareme = parametres.baremeKm,
             )
             y = ecrireParagraphe(canvas, explication, marge, y, largeur - 2 * marge, texte)
+            // Barème plus ancien que le trajet : mention visible sur la feuille,
+            // sans empêcher l'édition.
+            BaremeKm.avertissementAnnee(parametres.baremeKm, anneeTrajet)?.let { alerte ->
+                y += 8f
+                val orange = TextPaint().apply {
+                    color = Color.parseColor("#B45309")
+                    textSize = 10f
+                    isAntiAlias = true
+                    isFakeBoldText = true
+                }
+                y = ecrireParagraphe(canvas, alerte, marge, y, largeur - 2 * marge, orange)
+            }
 
             y += 12f
             val indemnite = depense.indemniteCentimes ?: 0L

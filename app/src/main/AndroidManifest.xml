@@ -5,6 +5,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- La ville de la dépense, proposée par le GPS. Facultative : l'app
+         fonctionne sans, l'option est désactivée par défaut, et le refus de la
+         permission ne bloque rien. Seule la ville est enregistrée. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+
     <!-- No CAMERA permission on purpose: the photo is taken by the system camera
          app through ACTION_IMAGE_CAPTURE, which needs none. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />

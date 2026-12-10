@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import com.trucdecomptable.notesdefrais.data.Controles
 import com.trucdecomptable.notesdefrais.data.Depense
 import com.trucdecomptable.notesdefrais.data.Enseignes
 import com.trucdecomptable.notesdefrais.data.Justificatifs
+import com.trucdecomptable.notesdefrais.data.Localisation
 import com.trucdecomptable.notesdefrais.data.Plafonds
 import com.trucdecomptable.notesdefrais.data.SensTrajet
 import com.trucdecomptable.notesdefrais.data.SituationRepas
@@ -56,6 +60,9 @@ import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val DEVISES = listOf("EUR", "USD", "GBP", "CHF")
 private val TAUX_TVA = listOf(2000 to "20 %", 1000 to "10 %", 550 to "5,5 %", 0 to "0 %")
@@ -85,6 +92,10 @@ fun DialogueDepense(
     // déjà récupérée. Nullables car inutiles sur une nouvelle dépense.
     onGenererFacture: ((Depense) -> Unit)? = null,
     onAjouterFacture: ((android.net.Uri) -> Unit)? = null,
+    // Géolocalisation : désactivée par défaut dans le paramétrage. Quand elle
+    // est active, la ville est proposée par le GPS à l'ouverture du formulaire,
+    // sans jamais faire attendre l'enregistrement.
+    geolocalisation: Boolean = false,
 ) {
     var date by remember { mutableStateOf(Dates.isoVersFr(initiale.date)) }
     var montant by remember { mutableStateOf(if (initiale.montantCentimes > 0) centimesVersTexte(initiale.montantCentimes) else "") }
@@ -114,6 +125,53 @@ fun DialogueDepense(
     var choixProjet by remember { mutableStateOf(false) }
     var confirmationCorbeille by remember { mutableStateOf(false) }
     var confirmationFacture by remember { mutableStateOf(false) }
+    // La ville : facultative. Le GPS ne la propose que si le paramétrage
+    // l'autorise, et son absence ne change rien à l'enregistrement.
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    var ville by remember { mutableStateOf(initiale.ville) }
+    var villeEnCours by remember { mutableStateOf(false) }
+    var villeErreur by remember { mutableStateOf<String?>(null) }
+    var explicationLocalisation by remember { mutableStateOf(false) }
+    var localisationRefusee by remember { mutableStateOf(false) }
+    var localisationAutorisee by remember {
+        mutableStateOf(geolocalisation && Localisation.permissionAccordee(contexte))
+    }
+    val porteeLocalisation = rememberCoroutineScope()
+
+    // Tout est borné dans Localisation : au-delà de quelques secondes, on rend
+    // null et le champ reste à remplir à la main. Rien n'attend ici.
+    fun chercherVille() {
+        if (villeEnCours) return
+        villeEnCours = true
+        villeErreur = null
+        porteeLocalisation.launch {
+            val trouvee = runCatching {
+                withContext(Dispatchers.IO) { Localisation.ville(contexte) }
+            }.getOrNull()
+            villeEnCours = false
+            when {
+                trouvee.isNullOrBlank() ->
+                    villeErreur = "Position indisponible : la ville se saisit à la main."
+                // Une ville déjà écrite n'est jamais écrasée par le GPS.
+                ville.isBlank() -> ville = trouvee.orEmpty()
+            }
+        }
+    }
+
+    // La demande système ne part que d'un geste : jamais au lancement de l'app.
+    val launcherLocalisation = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { reponses ->
+        val accordee = reponses.values.any { it }
+        localisationAutorisee = accordee
+        if (accordee) chercherVille() else localisationRefusee = true
+    }
+
+    LaunchedEffect(geolocalisation) {
+        if (!geolocalisation || !localisationAutorisee) return@LaunchedEffect
+        if (ville.isNotBlank() || villeEnCours) return@LaunchedEffect
+        chercherVille()
+    }
 
     val launcherPiece = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -199,6 +257,9 @@ fun DialogueDepense(
         // La situation du repas, choisie plus bas, change le plafond appliqué
         // par Plafonds.alerte : c'est elle qui est enregistrée, pas le plafond.
         situationRepas = situation.name,
+        // La ville est facultative : vide, elle ne change rien à la dépense ni
+        // au document produit.
+        ville = ville.trim(),
     )
     // Repas au restaurant au-delà de 150 € HT : la facture nominative devient
     // le seul justificatif valable. On le dit avant d'enregistrer, pas après.
@@ -276,6 +337,47 @@ fun DialogueDepense(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                }
+
+                // Lieu de la dépense : sur le PDF, la ville se lit à côté de la
+                // date et du montant. Facultative, et sans GPS elle se saisit
+                // simplement à la main.
+                OutlinedTextField(
+                    value = ville,
+                    onValueChange = { ville = it.take(60) },
+                    label = { Text("Ville") },
+                    placeholder = { Text("facultatif · ex. Lyon") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (geolocalisation) {
+                    if (villeEnCours) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.padding(start = 8.dp))
+                            Text("Recherche de la ville…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        TextButton(
+                            onClick = {
+                                if (localisationAutorisee) chercherVille()
+                                else explicationLocalisation = true
+                            },
+                        ) {
+                            Text(if (ville.isBlank()) "Utiliser ma position" else "Actualiser la ville")
+                        }
+                    }
+                    Text(
+                        when {
+                            localisationRefusee ->
+                                "Localisation refusée : la ville se saisit à la main, rien d'autre ne change."
+                            villeErreur != null -> villeErreur.orEmpty()
+                            !localisationAutorisee ->
+                                "La ville peut être proposée par le GPS. Rien n'est enregistré sans ton accord."
+                            else -> "Seule la ville est enregistrée sur la dépense, jamais la position."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
 
                 Text("Type de dépense", style = MaterialTheme.typography.labelLarge)
@@ -620,6 +722,30 @@ fun DialogueDepense(
             }
         },
     )
+
+    if (explicationLocalisation) {
+        AlertDialog(
+            onDismissRequest = { explicationLocalisation = false },
+            title = { Text("Autoriser la localisation ?") },
+            text = { Text(TEXTE_CONSENTEMENT_LOCALISATION) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        explicationLocalisation = false
+                        launcherLocalisation.launch(Localisation.PERMISSIONS)
+                    },
+                ) { Text("Autoriser") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        explicationLocalisation = false
+                        localisationRefusee = true
+                    },
+                ) { Text("Non merci") }
+            },
+        )
+    }
 
     if (confirmationCorbeille) {
         androidx.compose.material3.AlertDialog(

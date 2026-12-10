@@ -543,6 +543,7 @@ private fun RacineContenu(
                 onMajProfil = vm::majProfil,
                 onSupprimerProfil = vm::supprimerProfil,
                 chercherSiret = { siret -> vm.chercherSiret(siret) },
+                onEffacerVilles = vm::effacerVilles,
             )
 
             courant == null && archivesOuvertes -> EcranArchives(
@@ -637,6 +638,7 @@ private fun RacineContenu(
             zoneParis = parametres.zoneParis,
             onGenererFacture = vm::ouvrirFactureEnLigne,
             onAjouterFacture = { uri -> vm.ajouterFacture(initiale, uri) },
+            geolocalisation = parametres.geolocalisation,
         )
     }
 
@@ -657,6 +659,7 @@ private fun RacineContenu(
             zoneParis = parametres.zoneParis,
             onGenererFacture = vm::ouvrirFactureEnLigne,
             onAjouterFacture = { uri -> vm.ajouterFacture(initiale, uri) },
+            geolocalisation = parametres.geolocalisation,
         )
     }
 

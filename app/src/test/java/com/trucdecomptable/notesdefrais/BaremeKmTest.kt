@@ -1,10 +1,15 @@
 package com.trucdecomptable.notesdefrais
 
 import com.trucdecomptable.notesdefrais.data.BaremeKm
+import com.trucdecomptable.notesdefrais.data.BaremePersonnalise
 import com.trucdecomptable.notesdefrais.data.CategorieVehicule
+import com.trucdecomptable.notesdefrais.data.CumulAnnuelKm
 import com.trucdecomptable.notesdefrais.data.Parametres
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -111,5 +116,127 @@ class BaremeKmTest {
         assertEquals("Notes de frais", p.mention)
         assertEquals(CategorieVehicule.VOITURE, p.categorie)
         assertEquals(20.0, p.tvaDefautBp / 100.0, 0.001)
+    }
+
+    // ------------------------------------------------------ barème paramétrable
+
+    /** Le barème explicite par défaut doit donner exactement les montants officiels. */
+    @Test
+    fun `bareme par defaut identique au bareme officiel`() {
+        val explicite = BaremePersonnalise.OFFICIEL
+        assertEquals(
+            BaremeKm.indemniteCentimes(4000, 0, CategorieVehicule.VOITURE, 5, false),
+            BaremeKm.indemniteCentimes(4000, 0, CategorieVehicule.VOITURE, 5, false, explicite),
+        )
+        assertEquals(centimes(2544.0), BaremeKm.indemniteCentimes(4000, 0, CategorieVehicule.VOITURE, 5, false, explicite))
+    }
+
+    @Test
+    fun `bareme personnalise est pris en compte`() {
+        // 5 CV thermique : coefficient de 1re tranche doublé.
+        val perso = BaremePersonnalise.OFFICIEL.copy(
+            voitureThermique = BaremePersonnalise.OFFICIEL.voitureThermique.map { ligne ->
+                if (ligne.cvMax == 5) ligne.copy(coef1 = 1.272) else ligne
+            },
+        )
+        assertEquals(centimes(636.0), BaremeKm.indemniteCentimes(1000, 0, CategorieVehicule.VOITURE, 5, false))
+        assertEquals(centimes(1272.0), BaremeKm.indemniteCentimes(1000, 0, CategorieVehicule.VOITURE, 5, false, perso))
+        // Les autres lignes ne bougent pas.
+        assertEquals(
+            centimes(665.0),
+            BaremeKm.indemniteCentimes(1000, 0, CategorieVehicule.VOITURE, 6, false, perso),
+        )
+    }
+
+    @Test
+    fun `bareme personnalise change aussi les bornes`() {
+        val perso = BaremePersonnalise.OFFICIEL.copy(voitureBorne1 = 1000, voitureBorne2 = 2000)
+        // À 1 500 km, la 2e tranche s'applique : 0,357 × 1500 + 1395.
+        val attendu = centimes(0.357 * 1500 + 1395)
+        assertEquals(attendu, BaremeKm.indemniteCentimes(1500, 0, CategorieVehicule.VOITURE, 5, false, perso))
+    }
+
+    @Test
+    fun `alerte quand le bareme est celui de l annee precedente`() {
+        val ancien = BaremePersonnalise.OFFICIEL.copy(annee = 2025)
+        val alerte = BaremeKm.avertissementAnnee(ancien, 2026)
+        assertNotNull(alerte)
+        assertTrue(alerte!!.contains("2025"))
+        assertTrue(alerte.contains("2026"))
+        assertTrue(alerte.contains("mettez à jour"))
+        // Même année : aucune alerte.
+        assertNull(BaremeKm.avertissementAnnee(BaremePersonnalise.OFFICIEL, 2026))
+        // Barème plus récent que le trajet : aucune alerte non plus.
+        assertNull(BaremeKm.avertissementAnnee(ancien, 2025))
+    }
+
+    @Test
+    fun `explication cite l annee du bareme parametre`() {
+        val ancien = BaremePersonnalise.OFFICIEL.copy(annee = 2025)
+        val texte = BaremeKm.explication(250, 0, CategorieVehicule.VOITURE, 5, false, ancien)
+        assertTrue(texte.startsWith("Barème 2025"))
+    }
+
+    @Test
+    fun `json sans champ bareme garde le bareme officiel`() {
+        // Paramétrage d'une install d'avant cette version : ni barème, ni année de cumul.
+        val p = Parametres.depuisJson(JSONObject("""{"nom":"Heuvrard","kmAnnuels":4200}"""))
+        assertEquals(BaremePersonnalise.OFFICIEL, p.baremeKm)
+        assertEquals(4200, p.kmAnnuels)
+        assertEquals(CumulAnnuelKm.anneeCourante(), p.kmAnnee)
+    }
+
+    @Test
+    fun `bareme personnalise serialise et relu sans perte`() {
+        val perso = BaremePersonnalise.OFFICIEL.copy(
+            annee = 2025,
+            voitureBorne1 = 4800,
+            voitureThermique = BaremePersonnalise.OFFICIEL.voitureThermique.map { ligne ->
+                if (ligne.cvMax == 5) ligne.copy(coef1 = 0.700, forfait2 = 1400.0) else ligne
+            },
+        )
+        val p = Parametres(baremeKm = perso, kmAnnuels = 1200, kmAnnee = 2025)
+        val relu = Parametres.depuisJson(JSONObject(p.toJson().toString()))
+        assertEquals(p, relu)
+        assertEquals(2025, relu.baremeKm.annee)
+        assertEquals(4800, relu.baremeKm.voitureBorne1)
+        assertEquals(0.700, relu.baremeKm.voitureThermique.first { it.cvMax == 5 }.coef1, 0.0001)
+    }
+
+    @Test
+    fun `bareme invalide est refuse avec un message explicite`() {
+        val anneeCourte = BaremePersonnalise.OFFICIEL.copy(annee = 26)
+        assertFalse(anneeCourte.valide())
+        assertTrue(anneeCourte.erreurs().any { it.contains("4 chiffres") })
+
+        val bornesInversees = BaremePersonnalise.OFFICIEL.copy(voitureBorne2 = 4000)
+        assertTrue(bornesInversees.erreurs().any { it.contains("croissantes") })
+
+        val coefNul = BaremePersonnalise.OFFICIEL.copy(
+            voitureThermique = BaremePersonnalise.OFFICIEL.voitureThermique.map { ligne ->
+                if (ligne.cvMax == 5) ligne.copy(coef2 = 0.0) else ligne
+            },
+        )
+        assertTrue(coefNul.erreurs().any { it.contains("5 CV") && it.contains("2e tranche") })
+
+        assertTrue(BaremePersonnalise.OFFICIEL.valide())
+    }
+
+    @Test
+    fun `cumul rattache a son annee civile`() {
+        // Install existante : le cumul garde son année tant qu'on ne change pas d'exercice.
+        assertEquals(4200, CumulAnnuelKm.pourTrajet(4200, 2026, 2026))
+        // Trajet d'une autre année : on repart de zéro.
+        assertEquals(0, CumulAnnuelKm.pourTrajet(4200, 2025, 2026))
+        assertEquals(0, CumulAnnuelKm.pourTrajet(4200, 2026, 2025))
+    }
+
+    @Test
+    fun `cumul remis a zero au changement d annee`() {
+        assertEquals(4500 to 2026, CumulAnnuelKm.apresTrajet(4200, 2026, 2026, 300))
+        // Nouvelle année : le cumul repart de la distance du trajet.
+        assertEquals(300 to 2027, CumulAnnuelKm.apresTrajet(4200, 2026, 2027, 300))
+        // Trajet antidaté : l'exercice en cours n'est pas effacé.
+        assertEquals(4200 to 2026, CumulAnnuelKm.apresTrajet(4200, 2026, 2025, 300))
     }
 }

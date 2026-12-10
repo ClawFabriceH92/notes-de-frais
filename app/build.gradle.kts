@@ -57,8 +57,8 @@ android {
         applicationId = "com.trucdecomptable.notesdefrais"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "1.23.0"
+        versionCode = 44
+        versionName = "1.25.0"
         resourceConfigurations += listOf("fr")
     }
 
@@ -125,6 +125,12 @@ dependencies {
     // On-device barcode reading for the ticket → invoice portals, same
     // on-device model family as the OCR above
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+
+    // Position pour la ville d'une dépense : FusedLocationProviderClient, avec
+    // repli sur LocationManager quand Google Play Services n'est pas installé.
+    // Rien d'autre n'est ajouté (pas de service de géocodage tiers : on utilise
+    // le Geocoder du système).
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
     // APK download for the in-app updater
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

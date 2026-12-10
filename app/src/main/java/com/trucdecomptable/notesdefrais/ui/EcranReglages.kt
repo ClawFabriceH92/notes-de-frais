@@ -69,6 +69,7 @@ fun EcranReglages(
     onMajProfil: (Profil) -> Unit = {},
     onSupprimerProfil: (Profil) -> Unit = {},
     chercherSiret: suspend (String) -> AnnuaireEntreprises.Info? = { null },
+    onEffacerVilles: () -> Unit = {},
 ) {
     var prenom by remember { mutableStateOf(initial.prenom) }
     var nom by remember { mutableStateOf(initial.nom) }
@@ -81,6 +82,9 @@ fun EcranReglages(
     var cv by remember { mutableStateOf(initial.puissanceFiscale.toString()) }
     var electrique by remember { mutableStateOf(initial.electrique) }
     var kmAnnuels by remember { mutableStateOf(initial.kmAnnuels.toString()) }
+    // Barème kilométrique : modifiable ici, officiel par défaut.
+    var baremeKm by remember { mutableStateOf(initial.baremeKm) }
+    var erreursBareme by remember { mutableStateOf<List<String>>(emptyList()) }
     var devise by remember { mutableStateOf(initial.deviseDefaut) }
     var tauxTva by remember { mutableStateOf(initial.tvaDefautBp) }
     var zoneParis by remember { mutableStateOf(initial.zoneParis) }
@@ -93,11 +97,18 @@ fun EcranReglages(
     var pieceEnGrand by remember { mutableStateOf(initial.pieceEnGrand) }
     var recadrageAuto by remember { mutableStateOf(initial.recadrageAuto) }
     var nomProjetSurPdf by remember { mutableStateOf(initial.nomProjetSurPdf) }
+    // Géolocalisation : désactivée par défaut, activée seulement après un
+    // accord explicite (dialogue de consentement ci-dessous).
+    var geolocalisation by remember { mutableStateOf(initial.geolocalisation) }
+    var consentementLocalisation by remember { mutableStateOf(false) }
+    var confirmationEffacementVilles by remember { mutableStateOf(false) }
     var profilEdite by remember { mutableStateOf<Profil?>(null) }
     var code by remember { mutableStateOf("") }
     var codeHash by remember { mutableStateOf(initial.codeAccesHash) }
 
-    fun courant() = Parametres(
+    fun courant(): Parametres {
+        val kmSaisis = kmAnnuels.toIntOrNull() ?: 0
+        return Parametres(
         nom = nom.trim(),
         prenom = prenom.trim(),
         societe = societe.trim(),
@@ -108,7 +119,16 @@ fun EcranReglages(
         categorieVehicule = categorie.name,
         puissanceFiscale = cv.toIntOrNull() ?: 0,
         electrique = electrique,
-        kmAnnuels = kmAnnuels.toIntOrNull() ?: 0,
+        kmAnnuels = kmSaisis,
+        // Si le cumul est modifié à la main, il porte sur l'année en cours :
+        // une install qui traverse le 1er janvier ne reste pas bloquée sur
+        // l'exercice précédent.
+        kmAnnee = if (kmSaisis != initial.kmAnnuels) {
+            com.trucdecomptable.notesdefrais.data.CumulAnnuelKm.anneeCourante()
+        } else {
+            initial.kmAnnee
+        },
+        baremeKm = baremeKm,
         deviseDefaut = devise,
         tvaDefautBp = tauxTva,
         zoneParis = zoneParis,
@@ -124,7 +144,9 @@ fun EcranReglages(
         moyensPaiementV2 = initial.moyensPaiementV2,
         recadrageAuto = recadrageAuto,
         nomProjetSurPdf = nomProjetSurPdf,
-    )
+        geolocalisation = geolocalisation,
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -235,15 +257,22 @@ fun EcranReglages(
             OutlinedTextField(
                 kmAnnuels,
                 { kmAnnuels = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Km professionnels déjà parcourus cette année") },
+                label = { Text("Km professionnels déjà parcourus en ${initial.kmAnnee}") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "Ce cumul choisit la tranche du barème ${com.trucdecomptable.notesdefrais.data.BaremeKm.ANNEE}. " +
-                    "Il est augmenté automatiquement à chaque indemnité enregistrée. Laisser 0 pour rester dans la première tranche.",
+                "Ce cumul choisit la tranche du barème ${baremeKm.annee}. " +
+                    "Il est augmenté automatiquement à chaque indemnité enregistrée de la même année ; " +
+                    "un trajet d'une autre année repart de zéro. Laisser 0 pour ne pas le suivre.",
                 style = MaterialTheme.typography.bodySmall,
+            )
+            BlocBaremeKm(
+                bareme = baremeKm,
+                categorie = categorie,
+                electriqueParDefaut = electrique,
+                onBareme = { baremeKm = it },
             )
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -293,6 +322,40 @@ fun EcranReglages(
                         "une feuille imprimée reste rattachée à sa mission.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Localisation", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = geolocalisation,
+                    onCheckedChange = { actif ->
+                        // Activer demande un accord explicite : la
+                        // géolocalisation d'un salarié est une donnée
+                        // personnelle. Désactiver est immédiat.
+                        if (actif) consentementLocalisation = true else geolocalisation = false
+                    },
+                )
+                Text(
+                    "  Ville de la dépense proposée par le GPS",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Text(
+                if (geolocalisation) {
+                    "Activée : à l'ouverture d'une dépense, la ville est proposée d'après la position. " +
+                        "Seule la ville est enregistrée, jamais la position. Désactivable à tout moment."
+                } else {
+                    "Désactivée (réglage par défaut) : la ville se saisit à la main, et le téléphone " +
+                        "n'est pas interrogé."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = { confirmationEffacementVilles = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Effacer les villes enregistrées")
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -404,10 +467,71 @@ fun EcranReglages(
                 Text("  Restaurer le paramétrage et les sociétés")
             }
 
-            Button(onClick = { onEnregistrer(courant()) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Button(
+                onClick = {
+                    val parametres = courant()
+                    val erreurs = parametres.baremeKm.erreurs()
+                    if (erreurs.isEmpty()) {
+                        erreursBareme = emptyList()
+                        onEnregistrer(parametres)
+                    } else {
+                        // Message explicite, pas de crash : rien n'est enregistré.
+                        erreursBareme = erreurs
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) {
                 Text("Enregistrer le paramétrage")
             }
         }
+    }
+
+    if (erreursBareme.isNotEmpty()) {
+        DialogueErreursBareme(erreurs = erreursBareme, onFermer = { erreursBareme = emptyList() })
+    }
+
+    if (consentementLocalisation) {
+        AlertDialog(
+            onDismissRequest = { consentementLocalisation = false },
+            title = { Text("Activer la géolocalisation ?") },
+            text = { Text(TEXTE_CONSENTEMENT_LOCALISATION) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        consentementLocalisation = false
+                        geolocalisation = true
+                    },
+                ) { Text("J'accepte") }
+            },
+            dismissButton = {
+                TextButton(onClick = { consentementLocalisation = false }) { Text("Non merci") }
+            },
+        )
+    }
+
+    if (confirmationEffacementVilles) {
+        AlertDialog(
+            onDismissRequest = { confirmationEffacementVilles = false },
+            title = { Text("Effacer les villes ?") },
+            text = {
+                Text(
+                    "La ville sera effacée de toutes les dépenses déjà saisies, et la liste des villes " +
+                        "déjà obtenues sera oubliée. Les montants, les dates et les justificatifs ne " +
+                        "changent pas. Cette action est définitive.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmationEffacementVilles = false
+                        onEffacerVilles()
+                    },
+                ) { Text("Effacer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmationEffacementVilles = false }) { Text("Annuler") }
+            },
+        )
     }
 
     nouveauMoyen?.let { valeur ->

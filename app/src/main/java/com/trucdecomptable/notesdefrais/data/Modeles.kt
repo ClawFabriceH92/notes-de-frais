@@ -254,6 +254,15 @@ data class Depense(
      */
     val situationRepas: String = SituationRepas.GRAND_DEPLACEMENT.name,
     /**
+     * Ville où la dépense a été engagée (« Lyon »), quand elle est connue :
+     * proposée par le GPS au moment de la saisie, ou saisie à la main. Vide
+     * quand on ne la connaît pas, et une dépense sans ville se comporte
+     * exactement comme avant. Une ville à Paris et un repas à Lyon ne se
+     * justifient pas de la même façon : c'est l'information que la comptabilité
+     * demande. On garde le nom seul, jamais la position.
+     */
+    val ville: String = "",
+    /**
      * Quand la dépense a été mise à la corbeille (null = dépense active). Une
      * dépense à la corbeille n'est ni listée, ni totalisée, ni exportée, mais
      * sa pièce jointe reste sur le téléphone jusqu'à la suppression définitive.

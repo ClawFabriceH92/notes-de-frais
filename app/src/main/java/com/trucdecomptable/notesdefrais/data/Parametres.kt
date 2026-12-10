@@ -23,6 +23,18 @@ data class Parametres(
     val electrique: Boolean = false,
     /** Kilometres already driven this year for business: picks the rate bracket. */
     val kmAnnuels: Int = 0,
+    /**
+     * Année civile à laquelle se rattache [kmAnnuels]. Un trajet d'une autre
+     * année repart de zéro : on n'additionne pas deux exercices. Absent d'un
+     * paramétrage plus ancien = l'année en cours, pour que le cumul déjà saisi
+     * reste valable tel quel.
+     */
+    val kmAnnee: Int = CumulAnnuelKm.anneeCourante(),
+    /**
+     * Barème kilométrique appliqué, officiel par défaut. Sérialisé avec les
+     * paramètres ; un JSON sans ce champ garde le barème officiel.
+     */
+    val baremeKm: BaremePersonnalise = BaremePersonnalise.OFFICIEL,
     val deviseDefaut: String = "EUR",
     /** 2000 = 20 %. */
     val tvaDefautBp: Int = 2000,
@@ -61,6 +73,14 @@ data class Parametres(
      * reste rattachée à sa mission. Option du paramétrage.
      */
     val nomProjetSurPdf: Boolean = true,
+    /**
+     * Proposer la ville de la dépense à partir du GPS. **Désactivée par
+     * défaut** : la géolocalisation d'un salarié est une donnée personnelle,
+     * elle suppose un accord explicite (texte de consentement dans le
+     * paramétrage). Quand elle est active, seule la ville est enregistrée sur la
+     * dépense ; la position n'est pas conservée.
+     */
+    val geolocalisation: Boolean = false,
 ) {
     val verrouillageActif: Boolean get() = codeAccesHash.isNotBlank()
 
@@ -91,6 +111,8 @@ data class Parametres(
         put("puissanceFiscale", puissanceFiscale)
         put("electrique", electrique)
         put("kmAnnuels", kmAnnuels)
+        put("kmAnnee", kmAnnee)
+        put("baremeKm", baremeKm.versJson())
         put("deviseDefaut", deviseDefaut)
         put("tvaDefautBp", tvaDefautBp)
         put("zoneParis", zoneParis)
@@ -105,6 +127,7 @@ data class Parametres(
         put("moyensPaiementV2", moyensPaiementV2)
         put("recadrageAuto", recadrageAuto)
         put("nomProjetSurPdf", nomProjetSurPdf)
+        put("geolocalisation", geolocalisation)
     }
 
     companion object {
@@ -130,6 +153,14 @@ data class Parametres(
             puissanceFiscale = json.optInt("puissanceFiscale", 5),
             electrique = json.optBoolean("electrique", false),
             kmAnnuels = json.optInt("kmAnnuels", 0),
+            // Rétrocompatibilité : sans année de cumul, on considère l'année en
+            // cours, ce qui garde le cumul d'une install existante.
+            kmAnnee = json.optInt("kmAnnee", CumulAnnuelKm.anneeCourante()),
+            // Sans champ barème (paramétrage d'avant cette version), le barème
+            // officiel s'applique : aucune sauvegarde n'est rejetée.
+            baremeKm = json.optJSONObject("baremeKm")
+                ?.let { BaremePersonnalise.depuisJson(it) }
+                ?: BaremePersonnalise.OFFICIEL,
             deviseDefaut = json.optString("deviseDefaut", "EUR"),
             tvaDefautBp = json.optInt("tvaDefautBp", 2000),
             zoneParis = json.optBoolean("zoneParis", false),
@@ -152,6 +183,9 @@ data class Parametres(
             moyensPaiementV2 = json.optBoolean("moyensPaiementV2", false),
             recadrageAuto = json.optBoolean("recadrageAuto", true),
             nomProjetSurPdf = json.optBoolean("nomProjetSurPdf", true),
+            // Absent d'un paramétrage plus ancien = désactivée : on ne décide
+            // jamais de géolocaliser à la place de l'utilisateur.
+            geolocalisation = json.optBoolean("geolocalisation", false),
         )
     }
 }

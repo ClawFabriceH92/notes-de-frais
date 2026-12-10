@@ -105,6 +105,14 @@ interface NotesDao {
     @Query("SELECT * FROM depenses WHERE id = :id")
     suspend fun depense(id: Long): Depense?
 
+    /**
+     * Efface la ville de toutes les dépenses (paramétrage) : la donnée de
+     * localisation ne reste pas sur le téléphone. Les montants, dates et
+     * justificatifs ne bougent pas. Rend le nombre de dépenses touchées.
+     */
+    @Query("UPDATE depenses SET ville = '' WHERE ville <> ''")
+    suspend fun effacerVilles(): Int
+
     @Query("DELETE FROM depenses WHERE id = :id")
     suspend fun supprimerDepense(id: Long)
 
@@ -130,7 +138,7 @@ interface NotesDao {
     suspend fun remplirMoyenPaiement(moyen: String): Int
 }
 
-@Database(entities = [Projet::class, Depense::class, Profil::class], version = 15, exportSchema = false)
+@Database(entities = [Projet::class, Depense::class, Profil::class], version = 16, exportSchema = false)
 abstract class NotesDb : RoomDatabase() {
     abstract fun dao(): NotesDao
     abstract fun profilsDao(): ProfilsDao
@@ -148,6 +156,17 @@ abstract class NotesDb : RoomDatabase() {
         private val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE profils ADD COLUMN emailMailto TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
+         * 15 -> 16 : ville de la dépense. Vide par défaut, donc les dépenses
+         * déjà saisies restent valides et s'affichent comme avant ; aucune
+         * donnée de localisation n'est fabriquée pour elles.
+         */
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE depenses ADD COLUMN ville TEXT NOT NULL DEFAULT ''")
             }
         }
 
@@ -298,7 +317,7 @@ abstract class NotesDb : RoomDatabase() {
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                 MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
                 MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
-                MIGRATION_14_15,
+                MIGRATION_14_15, MIGRATION_15_16,
             ).build().also { instance = it }
         }
 

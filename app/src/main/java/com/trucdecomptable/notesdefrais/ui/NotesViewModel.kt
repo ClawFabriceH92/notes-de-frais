@@ -13,10 +13,12 @@ import com.trucdecomptable.notesdefrais.backup.Sauvegarde
 import com.trucdecomptable.notesdefrais.data.AnnuaireEntreprises
 import com.trucdecomptable.notesdefrais.data.BaremeKm
 import com.trucdecomptable.notesdefrais.data.Controles
+import com.trucdecomptable.notesdefrais.data.CumulAnnuelKm
 import com.trucdecomptable.notesdefrais.data.Depense
 import com.trucdecomptable.notesdefrais.data.Doublons
 import com.trucdecomptable.notesdefrais.data.Enseignes
 import com.trucdecomptable.notesdefrais.data.Justificatifs
+import com.trucdecomptable.notesdefrais.data.Localisation
 import com.trucdecomptable.notesdefrais.data.NotesDb
 import com.trucdecomptable.notesdefrais.data.Parametres
 import com.trucdecomptable.notesdefrais.data.ParametresStore
@@ -497,12 +499,17 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val p = _parametres.value
+            val anneeTrajet = BaremeKm.anneeDuTrajet(date)
+            // Le cumul n'a de sens que dans son année civile : un trajet d'une
+            // autre année repart de zéro.
+            val cumulAnnuel = CumulAnnuelKm.pourTrajet(p.kmAnnuels, p.kmAnnee, anneeTrajet)
             val indemnite = BaremeKm.indemniteCentimes(
                 distanceKm = distanceKm,
-                cumulAnnuelKm = p.kmAnnuels,
+                cumulAnnuelKm = cumulAnnuel,
                 categorie = p.categorie,
                 puissanceFiscale = p.puissanceFiscale,
                 electrique = p.electrique,
+                bareme = p.baremeKm,
             )
             val depense = Depense(
                 projetId = projet.id,
@@ -526,7 +533,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             }
             val id = dao.ajouterDepense(depense.copy(fichier = fichier))
             // The yearly total drives the bracket: keep it in step with reality.
-            if (p.kmAnnuels > 0) enregistrerParametresSilencieux(p.copy(kmAnnuels = p.kmAnnuels + distanceKm))
+            // 0 means "pas de suivi" : on n'invente pas un cumul.
+            if (p.kmAnnuels > 0) {
+                val (cumulApres, anneeApres) =
+                    CumulAnnuelKm.apresTrajet(p.kmAnnuels, p.kmAnnee, anneeTrajet, distanceKm)
+                if (cumulApres != p.kmAnnuels || anneeApres != p.kmAnnee) {
+                    enregistrerParametresSilencieux(p.copy(kmAnnuels = cumulApres, kmAnnee = anneeApres))
+                }
+            }
             _derniere.value = depense.copy(id = id, fichier = fichier)
             _message.value = "Indemnité km · ${NotesViewModel.montantLisible(depense)} · $distanceKm km"
         }
@@ -1105,6 +1119,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     base
                 }
                 val id = dao.ajouterDepense(avecTaux)
+                // La dépense est déjà enregistrée : la ville se cherche en
+                // arrière-plan et la rejoint si elle arrive. Rien n'attend.
+                proposerVilleEnFond(id)
                 _derniere.value = avecTaux.copy(id = id)
                 // Prise de vue « plusieurs pages » : la dépense reste ouverte,
                 // les photos suivantes seront les pages 2, 3… du même
@@ -1146,6 +1163,38 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * La ville d'une dépense qui vient d'être enregistrée, cherchée en
+     * arrière-plan. Un formulaire n'attend jamais le GPS ; ici non plus : si la
+     * position ne vient pas, la dépense reste simplement sans ville. On ne
+     * réécrit rien si une ville a été saisie entre-temps.
+     */
+    private fun proposerVilleEnFond(depenseId: Long) {
+        if (!_parametres.value.geolocalisation) return
+        if (!Localisation.permissionAccordee(getApplication())) return
+        viewModelScope.launch {
+            val ville = runCatching { Localisation.ville(getApplication()) }.getOrNull()
+                ?.takeIf { it.isNotBlank() } ?: return@launch
+            val actuelle = dao.depense(depenseId) ?: return@launch
+            if (actuelle.ville.isNotBlank()) return@launch
+            dao.majDepense(actuelle.copy(ville = ville))
+        }
+    }
+
+    /**
+     * Paramétrage : effacer les villes enregistrées. La donnée de localisation
+     * ne reste pas sur le téléphone ; les montants, dates et justificatifs ne
+     * bougent pas.
+     */
+    fun effacerVilles() {
+        viewModelScope.launch {
+            val touchees = runCatching { dao.effacerVilles() }.getOrDefault(0)
+            Localisation.oublierCache(getApplication())
+            _message.value = if (touchees == 0) "Aucune ville enregistrée"
+            else "$touchees dépense(s) sans ville · cache des villes oublié"
+        }
+    }
+
     fun validerBrouillon(depense: Depense) {
         viewModelScope.launch {
             // A rate left empty on a foreign expense is filled with the parity
@@ -1158,6 +1207,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (finalisee.id == 0L) {
                 val id = dao.ajouterDepense(finalisee)
+                if (finalisee.ville.isBlank()) proposerVilleEnFond(id)
                 _derniere.value = finalisee.copy(id = id)
                 val avertissement = avertissements(finalisee)
                 _message.value = avertissement ?: "Dépense ajoutée"

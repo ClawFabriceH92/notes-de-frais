@@ -39,7 +39,7 @@ object ExportManager {
      * Nombre de colonnes de la feuille « Dépenses ». La ligne de totaux se cale
      * par index dessus : ajouter une colonne ne décale plus les montants.
      */
-    private const val COLONNES_DETAIL = 24
+    private const val COLONNES_DETAIL = 25
 
     /**
      * One line of the export: the expense, its running number in the archive
@@ -103,10 +103,24 @@ object ExportManager {
      * (projet, date, type, montant, numéro) : on retire l'extension, et on
      * coupe avec « … » plutôt que de laisser le texte sortir de la page.
      */
-    fun enteteJustificatif(nomFichier: String, maxCaracteres: Int = 90): String {
+    fun enteteJustificatif(
+        nomFichier: String,
+        ville: String = "",
+        maxCaracteres: Int = 90,
+    ): String {
         val sansExtension = nomFichier.removeSuffix(".pdf").trim()
-        if (sansExtension.length <= maxCaracteres) return sansExtension
-        return sansExtension.take(maxCaracteres - 1).trimEnd() + "…"
+        // Le nom porte déjà la date, le type et le montant : la ville s'y ajoute
+        // à la suite, séparée par un point médian. Sans ville, rien ne change et
+        // aucun séparateur orphelin n'apparaît.
+        val commune = ville.trim()
+        val complet = if (commune.isEmpty()) sansExtension else "$sansExtension · $commune"
+        if (complet.length <= maxCaracteres) return complet
+        // On coupe la fin du nom de fichier, jamais la ville : c'est elle qu'on
+        // vient de demander à lire sur le document.
+        val placeVille = if (commune.isEmpty()) 0 else commune.length + 3
+        val placeNom = (maxCaracteres - 1 - placeVille).coerceAtLeast(1)
+        val nomCourt = sansExtension.take(placeNom).trimEnd() + "…"
+        return if (commune.isEmpty()) nomCourt else "$nomCourt · $commune"
     }
 
     /**
@@ -178,7 +192,12 @@ object ExportManager {
                     .filter { it.exists() }
                 // Un justificatif = un PDF, ses pages à la suite.
                 val nom = justificatif.noms.first()
-                pagesVersPdf(sources, File(dossier, nom), enteteJustificatif(nom), bandeau)
+                pagesVersPdf(
+                    sources,
+                    File(dossier, nom),
+                    enteteJustificatif(nom, justificatif.depense.ville),
+                    bandeau,
+                )
             }
             dossier.listFiles().orEmpty()
                 .filter { it.isFile && it.length() > 0L }
@@ -340,7 +359,12 @@ object ExportManager {
                     sources.first().inputStream().use { it.copyTo(zip) }
                 } else {
                     val pdf = File(context.cacheDir, "tmp-justif-${justificatif.depense.id}.pdf")
-                    pagesVersPdf(sources, pdf, enteteJustificatif(nom), bandeau)
+                    pagesVersPdf(
+                        sources,
+                        pdf,
+                        enteteJustificatif(nom, justificatif.depense.ville),
+                        bandeau,
+                    )
                     // Rien n'a pu être rendu (pièce abîmée) : on joint la source
                     // brute, l'export ne doit jamais s'arrêter sur une page.
                     val aJoindre = if (pdf.length() > 0L) pdf else sources.firstOrNull { it.exists() }
@@ -587,10 +611,14 @@ object ExportManager {
     ): List<XlsxWriter.Feuille> {
         val detail = XlsxWriter.Feuille("Dépenses")
         detail.largeurs.addAll(
-            listOf(6, 12, 18, 26, 16, 18, 24, 16, 24, 24, 12, 18, 20, 22, 12, 8, 10, 12, 8, 12, 12, 10, 12, 46),
+            // N°, Date, Ville, Type, Libellé, N° facture, Paiement, Organisme,
+            // Sens, Gare départ, Gare arrivée, Date retour, Invités, Société
+            // invités, Motif, Montant, Devise, Taux, Montant EUR, TVA %,
+            // HT EUR, TVA EUR, Distance km, Refacturable, Justificatif.
+            listOf(6, 12, 18, 18, 26, 16, 18, 24, 16, 24, 24, 12, 18, 20, 22, 12, 8, 10, 12, 8, 12, 12, 10, 12, 46),
         )
         detail.ligne(
-            entete("N°"), entete("Date"), entete("Type"), entete("Libellé"), entete("N° facture"),
+            entete("N°"), entete("Date"), entete("Ville"), entete("Type"), entete("Libellé"), entete("N° facture"),
             entete("Paiement"),
             entete("Organisme"),
             entete("Sens"), entete("Gare départ"), entete("Gare arrivée"), entete("Date retour"),
@@ -632,6 +660,9 @@ object ExportManager {
                     XlsxWriter.Cellule()
                 },
                 XlsxWriter.Cellule(texte = Dates.affichage(d.date)),
+                // La ville, à côté de la date : c'est là qu'un contrôle la
+                // cherche, et vide quand elle n'est pas connue.
+                XlsxWriter.Cellule(texte = d.ville),
                 XlsxWriter.Cellule(texte = d.typeDepense.label),
                 XlsxWriter.Cellule(texte = d.libelle),
                 // Le numéro de facture, à côté du libellé : c'est ce que la
@@ -667,10 +698,10 @@ object ExportManager {
         // colonne au détail ne décale plus les totaux.
         val total = MutableList(COLONNES_DETAIL) { XlsxWriter.Cellule() }
         total[0] = entete("TOTAL")
-        total[17] = XlsxWriter.Cellule(nombre = totalEur, style = XlsxWriter.GRAS_MONTANT)
-        total[20] = XlsxWriter.Cellule(nombre = totalTva, style = XlsxWriter.GRAS_MONTANT)
-        total[21] = XlsxWriter.Cellule(nombre = totalKm.toDouble())
-        total[23] = XlsxWriter.Cellule(texte = "$nbJustificatifs justificatif(s) pour ${plan.size} dépense(s)")
+        total[18] = XlsxWriter.Cellule(nombre = totalEur, style = XlsxWriter.GRAS_MONTANT)
+        total[21] = XlsxWriter.Cellule(nombre = totalTva, style = XlsxWriter.GRAS_MONTANT)
+        total[22] = XlsxWriter.Cellule(nombre = totalKm.toDouble())
+        total[24] = XlsxWriter.Cellule(texte = "$nbJustificatifs justificatif(s) pour ${plan.size} dépense(s)")
         detail.ligne(total)
 
         val synthese = XlsxWriter.Feuille("Synthèse")

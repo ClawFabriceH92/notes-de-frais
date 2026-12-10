@@ -68,16 +68,19 @@ class TrajetGaresTest {
         val detail = ExportManager.feuilles(Projet(nom = "Formation CNCC"), listOf(depense)).first()
 
         val entetes = detail.lignes[0].map { it.texte }
-        assertEquals("Sens", entetes[7])
-        assertEquals("Gare départ", entetes[8])
-        assertEquals("Gare arrivée", entetes[9])
-        assertEquals("Date retour", entetes[10])
+        // Depuis la ville (colonne 2), tout ce qui suit la date se décale d'un
+        // rang : c'est ce que vérifie ce test, colonne par colonne.
+        assertEquals("Ville", entetes[2])
+        assertEquals("Sens", entetes[8])
+        assertEquals("Gare départ", entetes[9])
+        assertEquals("Gare arrivée", entetes[10])
+        assertEquals("Date retour", entetes[11])
 
         val ligne = detail.lignes[1]
-        assertEquals("Aller-retour", ligne[7].texte)
-        assertEquals("Paris Gare de Lyon", ligne[8].texte)
-        assertEquals("Lyon Part-Dieu", ligne[9].texte)
-        assertEquals("15/10/2026", ligne[10].texte)
+        assertEquals("Aller-retour", ligne[8].texte)
+        assertEquals("Paris Gare de Lyon", ligne[9].texte)
+        assertEquals("Lyon Part-Dieu", ligne[10].texte)
+        assertEquals("15/10/2026", ligne[11].texte)
     }
 
     @Test
@@ -86,13 +89,14 @@ class TrajetGaresTest {
         val total = detail.lignes.last()
 
         assertEquals("TOTAL", total[0].texte)
-        // 24 colonnes de détail : le total tombe sur « Montant EUR », la TVA et
-        // les kilomètres, sans se décaler quand une colonne est ajoutée.
-        assertEquals(24, total.size)
-        assertEquals(45.0, total[17].nombre ?: 0.0, 0.001)
-        assertEquals(0.0, total[20].nombre ?: 0.0, 0.001)
+        // 25 colonnes de détail (la ville depuis la v1.24.0) : le total tombe
+        // sur « Montant EUR », la TVA et les kilomètres, sans se décaler quand
+        // une colonne est ajoutée.
+        assertEquals(25, total.size)
+        assertEquals(45.0, total[18].nombre ?: 0.0, 0.001)
         assertEquals(0.0, total[21].nombre ?: 0.0, 0.001)
-        assertTrue((total[23].texte ?: "").contains("dépense"))
+        assertEquals(0.0, total[22].nombre ?: 0.0, 0.001)
+        assertTrue((total[24].texte ?: "").contains("dépense"))
     }
 
     @Test
