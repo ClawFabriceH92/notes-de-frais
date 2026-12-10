@@ -358,7 +358,8 @@ object ExportManager {
                 if (sources.size == 1 && estPdf(sources.first()) && bandeau.isBlank()) {
                     sources.first().inputStream().use { it.copyTo(zip) }
                 } else {
-                    val pdf = File(context.cacheDir, "tmp-justif-${justificatif.depense.id}.pdf")
+                    val dossierTemporaire = File(context.cacheDir, "partage").apply { mkdirs() }
+                    val pdf = File(dossierTemporaire, "tmp-justif-${justificatif.depense.id}.pdf")
                     pagesVersPdf(
                         sources,
                         pdf,
