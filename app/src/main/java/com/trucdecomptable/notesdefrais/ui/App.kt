@@ -598,7 +598,7 @@ private fun RacineContenu(
                 onEnvoyerPdf = vm::envoyerJustificatifsPdf,
                 onAlleger = vm::allegerJustificatifs,
                 emailJustificatifs = profils.firstOrNull { it.id == courant.profilId }
-                    ?.emailDestinataire?.takeIf { it.isNotBlank() }
+                    ?.adresseEnvoi?.takeIf { it.isNotBlank() }
                     ?: parametres.emailDestinataire.takeIf { it.isNotBlank() },
                 onOuvrirDepense = { depense ->
                     val piece = depense.tousLesFichiers.firstOrNull()

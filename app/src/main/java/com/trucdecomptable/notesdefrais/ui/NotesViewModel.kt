@@ -1485,7 +1485,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 _message.value = "Aucune pièce jointe à envoyer"
                 return 0
             }
-            _emailExport.value = profil?.emailDestinataire?.takeIf { it.isNotBlank() }
+            // Même adresse que l'envoi rapide de cette société : c'est ce que
+            // promet Profil.adresseEnvoi (mailto, puis export complet).
+            _emailExport.value = profil?.adresseEnvoi?.takeIf { it.isNotBlank() }
                 ?: _parametres.value.emailDestinataire
             val sujet = "Justificatifs · ${projet.nom} · ${_parametres.value.mention}"
             lancerEnvois(
