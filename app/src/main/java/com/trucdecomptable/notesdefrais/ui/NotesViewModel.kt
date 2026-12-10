@@ -850,13 +850,14 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun supprimerProjet(projet: Projet) {
         viewModelScope.launch {
+            // Toutes les pièces, annexes comprises : sans ça, les pages 2, 3 et
+            // les factures jointes restaient sur le disque, invisibles mais
+            // reprises dans chaque sauvegarde complète.
             val fichiers = withContext(Dispatchers.IO) { dao.depensesSync(projet.id) }
-                .mapNotNull { it.fichier }
+                .flatMap { it.tousLesFichiers }
             dao.supprimerDepensesDe(projet.id)
             dao.supprimerProjet(projet.id)
-            withContext(Dispatchers.IO) {
-                fichiers.forEach { File(ExportManager.dossierJustificatifs(getApplication()), it).delete() }
-            }
+            withContext(Dispatchers.IO) { effacerFichiersInutiles(fichiers) }
             if (_projet.value?.id == projet.id) _projet.value = null
             _message.value = "Projet supprimé"
         }
