@@ -699,6 +699,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     /** Adds a second attachment (invoice, back of the receipt) to an expense. */
     fun ajouterPieceJointe(depense: Depense, uri: Uri) {
         viewModelScope.launch {
+            // La pièce est une écriture comme une autre : refusée sur un projet
+            // clôturé, avant même de copier le fichier sur le téléphone.
+            val actuelle = withContext(Dispatchers.IO) { dao.depense(depense.id) } ?: depense
+            if (projetCloture(actuelle.projetId)) {
+                refuserProjetCloture()
+                return@launch
+            }
             runCatching {
                 val fichier = withContext(Dispatchers.IO) { ReceiptOcr.stocker(getApplication(), uri) }
                 // Même recadrage que la pièce principale : une photo de facture
@@ -712,7 +719,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }.onFailure { Diag.record("piece-jointe/recadrage", it) }
                 }
-                val maj = (dao.depense(depense.id) ?: depense).avecPiece(fichier.name)
+                val maj = actuelle.avecPiece(fichier.name)
                 dao.majDepense(maj)
                 _edition.value = maj
                 _message.value = "Pièce jointe ajoutée"
@@ -773,6 +780,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun ajouterFacture(depense: Depense, uri: Uri) {
         viewModelScope.launch {
+            val actuelle = withContext(Dispatchers.IO) { dao.depense(depense.id) } ?: depense
+            if (projetCloture(actuelle.projetId)) {
+                refuserProjetCloture()
+                return@launch
+            }
             runCatching {
                 val fichier = withContext(Dispatchers.IO) { ReceiptOcr.stocker(getApplication(), uri) }
                 withContext(Dispatchers.IO) {
@@ -858,8 +870,15 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * corrected from the list.
      */
     fun traiterJustificatif(uri: Uri, plusieursPages: Boolean = false) {
-        if (_projet.value == null) {
+        val projet = _projet.value
+        if (projet == null) {
             _message.value = "Ouvre d'abord un projet"
+            return
+        }
+        // Un partage depuis une autre app ne passe pas par l'écran projet : le
+        // contrôle de clôture doit donc être refait ici.
+        if (projet.cloture) {
+            refuserProjetCloture()
             return
         }
         viewModelScope.launch { enregistrerJustificatif(uri, plusieursPages) }
@@ -890,6 +909,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 val actuelle = withContext(Dispatchers.IO) { dao.depense(depenseId) }
                 if (actuelle == null) {
                     _message.value = "Dépense introuvable : page non ajoutée"
+                    return@launch
+                }
+                if (projetCloture(actuelle.projetId)) {
+                    // La photo vient d'être copiée : ne pas la laisser orpheline.
+                    withContext(Dispatchers.IO) { fichier.delete() }
+                    refuserProjetCloture()
                     return@launch
                 }
                 val maj = actuelle.avecPiece(fichier.name)
@@ -1197,6 +1222,12 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun validerBrouillon(depense: Depense) {
         viewModelScope.launch {
+            // Un projet clôturé est en lecture seule : la source de vérité est
+            // ici, pas seulement le bouton masqué de l'écran projet.
+            if (projetCloture(depense.projetId)) {
+                refuserProjetCloture()
+                return@launch
+            }
             // A rate left empty on a foreign expense is filled with the parity
             // of the expense date rather than stored as a dead amount.
             val finalisee = if (!depense.devise.equals("EUR", ignoreCase = true) && depense.tauxChange == null) {
@@ -1274,12 +1305,31 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Un projet clôturé est en lecture seule : ses dépenses ont déjà été
+     * remises à la comptabilité, les modifier après coup ferait diverger la
+     * base du ZIP envoyé. Le contrôle est ici et non dans l'UI, pour qu'aucun
+     * chemin (formulaire, OCR, pièce jointe, corbeille) ne le contourne.
+     */
+    private suspend fun projetCloture(projetId: Long): Boolean =
+        withContext(Dispatchers.IO) { dao.projet(projetId)?.cloture } == true
+
+    private fun refuserProjetCloture() {
+        _message.value = "Projet clôturé : lecture seule, aucune modification n'est enregistrée"
+    }
+
+    /**
      * Supprimer une dépense la jette à la corbeille : la ligne et sa pièce
      * jointe restent sur le téléphone, elle sort seulement des totaux et de
      * l'export. La suppression définitive se fait depuis la corbeille.
      */
     fun supprimerDepense(depense: Depense) {
         viewModelScope.launch {
+            // Un relevé clôturé ne bouge plus, corbeille comprise : il a déjà
+            // été remis à la comptabilité.
+            if (projetCloture(depense.projetId)) {
+                refuserProjetCloture()
+                return@launch
+            }
             dao.mettreACorbeille(depense.id, System.currentTimeMillis())
             _edition.value = null
             _message.value = "Dépense mise à la corbeille"
