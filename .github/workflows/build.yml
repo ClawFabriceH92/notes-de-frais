@@ -97,9 +97,12 @@ jobs:
           # Published after the APK so the manifest never advertises a build
           # whose asset is not up yet. The updater reads this asset instead of
           # the releases API: an asset download has no per-IP hourly quota.
-          printf '{"version":"%s","notes":"Build automatique - v%s","apk":"%s"}\n' \
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$APK")
+          printf '{"version":"%s","notes":"Build automatique - v%s","apk":"%s","sha256":"%s","size":%s}\n' \
             "$VER" "$VER" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/app-release.apk" \
+            "$SHA" "$SIZE" \
             > "$RUNNER_TEMP/version.json"
           for i in 1 2 3 4 5; do
             gh release upload latest "$RUNNER_TEMP/version.json" --clobber && break

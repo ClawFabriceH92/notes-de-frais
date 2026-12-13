@@ -57,8 +57,8 @@ android {
         applicationId = "com.trucdecomptable.notesdefrais"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-         versionName = "1.25.1"
+        versionCode = 46
+         versionName = "1.25.2"
         resourceConfigurations += listOf("fr")
     }
 

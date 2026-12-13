@@ -881,10 +881,10 @@ private fun DialogueMiseAJour(
 
         is UpdateManager.State.Failed -> AlertDialog(
             onDismissRequest = onFermer,
-            title = { Text("Vérification impossible") },
+            title = { Text("Mise à jour interrompue") },
             text = { Text(etat.detail ?: "GitHub n'a pas répondu.") },
-            confirmButton = { TextButton(onClick = onFermer) { Text("OK") } },
-            dismissButton = { TextButton(onClick = onAutoriser) { Text("Autoriser l'installation") } },
+            confirmButton = { TextButton(onClick = onTelecharger) { Text("Réessayer") } },
+            dismissButton = { TextButton(onClick = onFermer) { Text("Plus tard") } },
         )
 
         UpdateManager.State.Idle -> Unit

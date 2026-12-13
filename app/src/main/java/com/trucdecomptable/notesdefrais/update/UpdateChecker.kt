@@ -37,6 +37,8 @@ object UpdateChecker {
         val version: String,
         val apkUrl: String,
         val notes: String = "",
+        /** SHA-256 published in version.json; empty when the manifest has none. */
+        val sha256: String = "",
     )
 
     /** Three outcomes: available, up to date, or "could not ask". */
@@ -116,7 +118,14 @@ object UpdateChecker {
         val version = extractVersion(json.optString("version", "")) ?: return null
         val apkUrl = json.optString("apk", "").ifBlank { APK_URL }
         return if (compareVersions(version, installed) > 0) {
-            CheckResult.Available(UpdateInfo(version, apkUrl, json.optString("notes", "")))
+            CheckResult.Available(
+                UpdateInfo(
+                    version,
+                    apkUrl,
+                    json.optString("notes", ""),
+                    json.optString("sha256", "").lowercase(),
+                ),
+            )
         } else {
             CheckResult.UpToDate
         }

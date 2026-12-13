@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,7 +33,12 @@ object UpdateManager {
 
     sealed interface State {
         data object Idle : State
-        data class Available(val version: String, val notes: String, val apkUrl: String) : State
+        data class Available(
+            val version: String,
+            val notes: String,
+            val apkUrl: String,
+            val sha256: String = "",
+        ) : State
         data class Downloading(val version: String, val progress: Float) : State
         data class ReadyToInstall(val version: String, val file: File) : State
         data class UpToDate(val version: String) : State
@@ -43,6 +49,9 @@ object UpdateManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
+
+    /** Dernière version annoncée : permet de relancer un téléchargement raté. */
+    private var derniereVersion: UpdateChecker.UpdateInfo? = null
 
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -78,12 +87,15 @@ object UpdateManager {
                         _state.value = State.Idle
                         return@launch
                     }
+                    derniereVersion = info
                     Diag.record("update", "version ${info.version} disponible")
-                    _state.value = State.Available(info.version, info.notes, info.apkUrl)
+                    _state.value = State.Available(info.version, info.notes, info.apkUrl, info.sha256)
                     // A new version is only worth a dialog when installing it costs
                     // a tap: on an unmetered network the APK is fetched right away,
                     // so the user finds "Installer" waiting next time.
-                    if (!manual && context != null) preparerEnSilence(context, info.version, info.apkUrl)
+                    if (!manual && context != null) {
+                        preparerEnSilence(context, info.version, info.apkUrl, info.sha256)
+                    }
                 }
 
                 UpdateChecker.CheckResult.UpToDate -> {
@@ -106,7 +118,12 @@ object UpdateManager {
      * networks: pulling 55 MB from mobile data unannounced is not a favour.
      * Everything else stays the explicit "Télécharger" button.
      */
-    private suspend fun preparerEnSilence(context: Context, version: String, url: String) {
+    private suspend fun preparerEnSilence(
+        context: Context,
+        version: String,
+        url: String,
+        sha256: String = "",
+    ) {
         val dejaLa = fichierValide(context, version)
         if (dejaLa != null) {
             _state.value = State.ReadyToInstall(version, dejaLa)
@@ -117,7 +134,7 @@ object UpdateManager {
             return
         }
         _state.value = State.Downloading(version, 0f)
-        val result = runCatching { fetch(context, version, url) }
+        val result = runCatching { fetch(context, version, url, sha256) }
         _state.value = result.fold(
             onSuccess = { State.ReadyToInstall(version, it) },
             onFailure = {
@@ -139,19 +156,51 @@ object UpdateManager {
     private fun fichierValide(context: Context, version: String): File? {
         val fichier = File(File(context.filesDir, DIR), "notes-de-frais-v$version.apk")
         if (!fichier.exists() || fichier.length() == 0L) return null
-        val entete = ByteArray(2)
-        runCatching { fichier.inputStream().use { it.read(entete) } }.getOrNull()
-        return if (String(entete) == "PK") fichier else null
+        if (!apkComplet(fichier)) return null
+        return fichier
     }
 
+    /**
+     * Un APK est une archive ZIP : l'en-tête « PK\u0003\u0004 » ne suffit pas,
+     * il faut aussi la fin de répertoire central (« PK\u0005\u0006 ») dans les
+     * 64 derniers kilo-octets. Un fichier tronqué n'en a pas.
+     */
+    private fun apkComplet(fichier: File): Boolean = runCatching {
+        if (fichier.length() < 1024) return false
+        val entete = ByteArray(4)
+        fichier.inputStream().use { it.read(entete) }
+        if (entete[0] != 0x50.toByte() || entete[1] != 0x4B.toByte()) return false
+        val fin = RandomAccessFile(fichier, "r")
+        fin.use {
+            val taille = minOf(fichier.length(), 65_536L).toInt()
+            val zone = ByteArray(taille)
+            it.seek(fichier.length() - taille)
+            it.readFully(zone)
+            var i = taille - 4
+            while (i >= 0) {
+                if (zone[i] == 0x50.toByte() && zone[i + 1] == 0x4B.toByte() &&
+                    zone[i + 2] == 0x05.toByte() && zone[i + 3] == 0x06.toByte()
+                ) return true
+                i--
+            }
+        }
+        false
+    }.getOrDefault(false)
+
     fun download(context: Context) {
-        val available = _state.value as? State.Available ?: return
+        val etat = _state.value
+        val annoncee = when (etat) {
+            is State.Available -> UpdateChecker.UpdateInfo(etat.version, etat.apkUrl, etat.notes, etat.sha256)
+            else -> derniereVersion
+        } ?: return
         if (job?.isActive == true) return
         job = scope.launch {
-            _state.value = State.Downloading(available.version, 0f)
-            val result = runCatching { fetch(context, available.version, available.apkUrl) }
+            _state.value = State.Downloading(annoncee.version, 0f)
+            val result = runCatching {
+                fetch(context, annoncee.version, annoncee.apkUrl, annoncee.sha256)
+            }
             _state.value = result.fold(
-                onSuccess = { State.ReadyToInstall(available.version, it) },
+                onSuccess = { State.ReadyToInstall(annoncee.version, it) },
                 onFailure = {
                     Diag.record("update", it)
                     State.Failed(it.message)
@@ -160,18 +209,25 @@ object UpdateManager {
         }
     }
 
-    private suspend fun fetch(context: Context, version: String, url: String): File =
+    private suspend fun fetch(
+        context: Context,
+        version: String,
+        url: String,
+        shaAttendu: String = "",
+    ): File =
         withContext(Dispatchers.IO) {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val target = File(dir, "notes-de-frais-v$version.apk")
 
             val request = Request.Builder().url(url).get().build()
+            var total = -1L
+            var written = 0L
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
                 val body = response.body ?: error("Corps vide")
-                val total = body.contentLength()
-                var written = 0L
+                total = body.contentLength()
 
                 body.byteStream().use { input ->
                     target.outputStream().use { output ->
@@ -179,6 +235,7 @@ object UpdateManager {
                         var read = input.read(buffer)
                         while (read != -1) {
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             written += read
                             if (total > 0) {
                                 _state.value = State.Downloading(
@@ -192,18 +249,34 @@ object UpdateManager {
                 }
             }
             if (target.length() == 0L) error("Téléchargement vide")
-            // A file that does not start with "PK" is a web page, not an APK.
-            val entete = ByteArray(2)
-            target.inputStream().use { it.read(entete) }
-            if (String(entete) != "PK") {
+            // Une réponse coupée en cours de route reste un fichier non vide qui
+            // commence par "PK" : sans ces contrôles, l'installeur Android répond
+            // « problème lors de l'analyse du package » (vécu le 12/12/2026).
+            if (total > 0 && written != total) {
                 target.delete()
-                error("fichier téléchargé invalide (ce n'est pas un APK)")
+                error("téléchargement incomplet ($written sur $total octets)")
+            }
+            if (!apkComplet(target)) {
+                target.delete()
+                error("fichier téléchargé invalide (APK tronqué)")
+            }
+            if (shaAttendu.isNotEmpty()) {
+                val obtenu = digest.digest().joinToString("") { "%02x".format(it) }
+                if (obtenu != shaAttendu) {
+                    target.delete()
+                    error("empreinte SHA-256 incorrecte (téléchargement corrompu)")
+                }
             }
             target
         }
 
     fun install(context: Context) {
         val ready = _state.value as? State.ReadyToInstall ?: return
+        if (!apkComplet(ready.file)) {
+            ready.file.delete()
+            _state.value = State.Failed("fichier APK incomplet : relance le téléchargement")
+            return
+        }
         AutoUpdater.install(context, ready.file)
     }
 
