@@ -12,9 +12,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
 
-    <!-- No CAMERA permission on purpose: the photo is taken by the system camera
-         app through ACTION_IMAGE_CAPTURE, which needs none. -->
+    <!-- Prise de vue dans l'application (aperçu + grille + recadrage) :
+         CameraX a besoin de la permission CAMERA. Elle n'est demandée qu'au
+         moment de photographier un justificatif, et l'app reste utilisable
+         sans (galerie, PDF, partage). -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- Tout reste sur le téléphone : la base, les justificatifs et le code
          d'accès ne doivent pas partir dans la sauvegarde cloud ni dans le

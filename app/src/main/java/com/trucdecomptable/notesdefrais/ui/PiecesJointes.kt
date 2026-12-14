@@ -383,12 +383,16 @@ private fun ImageZoomable(
 }
 
 /**
- * Recadrage manuel : quatre poignées à glisser sur la photo, rotation par pas de
- * 90°, puis validation. Chaque poignée est un petit composant avec son propre
- * geste de glissement : pas de calcul de « poignée la plus proche » à maintenir.
+ * Recadrage manuel : quatre poignées à glisser sur la photo, rotation par pas
+ * de 90°, puis validation. Chaque poignée est un petit composant avec son
+ * propre geste de glissement : pas de calcul de « poignée la plus proche » à
+ * maintenir.
+ *
+ * Le cadre proposé couvre d'abord toute la photo : on ne coupe que ce qu'on
+ * glisse vers l'intérieur. « Toute la photo » y revient à tout moment.
  */
 @Composable
-private fun EditeurRecadrage(
+fun EditeurRecadrage(
     source: ImageBitmap,
     onAnnuler: () -> Unit,
     onValider: (Bitmap) -> Unit,
@@ -396,25 +400,55 @@ private fun EditeurRecadrage(
     var rotation by remember { mutableStateOf(0) }
     val affichee = remember(source, rotation) { tourner(source, rotation) }
     var zone by remember(affichee) { mutableStateOf(IntSize.Zero) }
+    // Rectangle de l'image telle qu'elle est affichée : les poignées ne sortent
+    // jamais dans les bandes noires laissées par le centrage.
+    var cadre by remember(affichee) { mutableStateOf(Rect.Zero) }
     var rect by remember(affichee) { mutableStateOf(Rect.Zero) }
 
     val densite = LocalDensity.current
     val poignee = 32.dp
     val rayon = with(densite) { (poignee / 2).toPx() }
+    // En dessous, le recadrage ne laisserait presque rien.
+    val minimum = 48f
+
+    fun mesurer(taille: IntSize) {
+        zone = taille
+        if (taille.width <= 0 || taille.height <= 0) return
+        val echelle = minOf(
+            taille.width / affichee.width.toFloat(),
+            taille.height / affichee.height.toFloat(),
+        )
+        val largeur = affichee.width * echelle
+        val hauteur = affichee.height * echelle
+        val gauche = (taille.width - largeur) / 2f
+        val haut = (taille.height - hauteur) / 2f
+        cadre = Rect(gauche, haut, gauche + largeur, haut + hauteur)
+        rect = cadre
+    }
+
+    // La rotation change l'image mais pas la taille du cadre : il faut
+    // recalculer la zone, sinon les poignées disparaissent après un pivot.
+    LaunchedEffect(affichee, zone) {
+        if (zone.width > 0 && zone.height > 0) mesurer(zone)
+    }
 
     Dialog(onDismissRequest = onAnnuler, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black)) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconeBlanche(Icons.Default.Close, "Annuler", onAnnuler)
+                IconeBlanche(Icons.Default.Close, "Reprendre la photo", onAnnuler)
                 IconeBlanche(Icons.Default.RotateRight, "Pivoter") {
                     rotation = (rotation + 90) % 360
                 }
                 Text(
-                    "Recadrage : glisse les coins",
+                    "Glisse les coins pour recadrer",
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
+                TextButton(
+                    enabled = cadre != Rect.Zero && rect != cadre,
+                    onClick = { rect = cadre },
+                ) { Text("Toute la photo", color = Color.White) }
                 TextButton(onClick = {
                     val bitmap = decouper(affichee, rect, zone) ?: return@TextButton
                     onValider(bitmap)
@@ -422,17 +456,7 @@ private fun EditeurRecadrage(
             }
 
             Box(
-                Modifier.fillMaxSize().padding(16.dp).onSizeChanged { taille ->
-                    zone = taille
-                    if (rect == Rect.Zero) {
-                        rect = Rect(
-                            taille.width * 0.05f,
-                            taille.height * 0.05f,
-                            taille.width * 0.95f,
-                            taille.height * 0.95f,
-                        )
-                    }
-                },
+                Modifier.fillMaxSize().padding(16.dp).onSizeChanged { taille -> mesurer(taille) },
             ) {
                 Canvas(Modifier.fillMaxSize()) {
                     val echelle = minOf(
@@ -450,9 +474,13 @@ private fun EditeurRecadrage(
                         dstOffset = IntOffset(gauche.roundToInt(), haut.roundToInt()),
                         dstSize = IntSize(largeur.roundToInt(), hauteur.roundToInt()),
                     )
-                    // Voile sombre hors de la zone retenue, cadre blanc dessus.
                     if (rect != Rect.Zero) {
-                        drawRect(color = Color(0x77000000), topLeft = Offset.Zero, size = size)
+                        // Voile sombre uniquement hors de la zone retenue.
+                        val voile = Color(0x77000000)
+                        drawRect(voile, Offset.Zero, Size(size.width, rect.top))
+                        drawRect(voile, Offset(0f, rect.bottom), Size(size.width, size.height - rect.bottom))
+                        drawRect(voile, Offset(0f, rect.top), Size(rect.left, rect.height))
+                        drawRect(voile, Offset(rect.right, rect.top), Size(size.width - rect.right, rect.height))
                         drawRect(
                             color = Color.White,
                             topLeft = Offset(rect.left, rect.top),
@@ -469,8 +497,8 @@ private fun EditeurRecadrage(
                         taille = poignee,
                         onDeplace = { dx, dy ->
                             rect = Rect(
-                                (rect.left + dx).coerceIn(0f, rect.right - 40f),
-                                (rect.top + dy).coerceIn(0f, rect.bottom - 40f),
+                                (rect.left + dx).coerceIn(cadre.left, rect.right - minimum),
+                                (rect.top + dy).coerceIn(cadre.top, rect.bottom - minimum),
                                 rect.right,
                                 rect.bottom,
                             )
@@ -482,8 +510,8 @@ private fun EditeurRecadrage(
                         onDeplace = { dx, dy ->
                             rect = Rect(
                                 rect.left,
-                                (rect.top + dy).coerceIn(0f, rect.bottom - 40f),
-                                (rect.right + dx).coerceIn(rect.left + 40f, zone.width.toFloat()),
+                                (rect.top + dy).coerceIn(cadre.top, rect.bottom - minimum),
+                                (rect.right + dx).coerceIn(rect.left + minimum, cadre.right),
                                 rect.bottom,
                             )
                         },
@@ -493,10 +521,10 @@ private fun EditeurRecadrage(
                         taille = poignee,
                         onDeplace = { dx, dy ->
                             rect = Rect(
-                                (rect.left + dx).coerceIn(0f, rect.right - 40f),
+                                (rect.left + dx).coerceIn(cadre.left, rect.right - minimum),
                                 rect.top,
                                 rect.right,
-                                (rect.bottom + dy).coerceIn(rect.top + 40f, zone.height.toFloat()),
+                                (rect.bottom + dy).coerceIn(rect.top + minimum, cadre.bottom),
                             )
                         },
                     )
@@ -507,8 +535,8 @@ private fun EditeurRecadrage(
                             rect = Rect(
                                 rect.left,
                                 rect.top,
-                                (rect.right + dx).coerceIn(rect.left + 40f, zone.width.toFloat()),
-                                (rect.bottom + dy).coerceIn(rect.top + 40f, zone.height.toFloat()),
+                                (rect.right + dx).coerceIn(rect.left + minimum, cadre.right),
+                                (rect.bottom + dy).coerceIn(rect.top + minimum, cadre.bottom),
                             )
                         },
                     )
@@ -522,8 +550,8 @@ private fun EditeurRecadrage(
                             )
                             .pointerInput(zone, rect) {
                                 detectDragGestures { _, delta ->
-                                    val nx = (rect.left + delta.x).coerceIn(0f, zone.width - rect.width)
-                                    val ny = (rect.top + delta.y).coerceIn(0f, zone.height - rect.height)
+                                    val nx = (rect.left + delta.x).coerceIn(cadre.left, cadre.right - rect.width)
+                                    val ny = (rect.top + delta.y).coerceIn(cadre.top, cadre.bottom - rect.height)
                                     rect = Rect(nx, ny, nx + rect.width, ny + rect.height)
                                 }
                             },

@@ -179,10 +179,10 @@ private fun RacineContenu(
 
     val snackbar = remember { SnackbarHostState() }
     val portee = rememberCoroutineScope()
-    var uriPhoto by remember { mutableStateOf<Uri?>(null) }
     // Ce que la prochaine photo doit devenir : une nouvelle dépense, une page
     // d'une dépense existante, ou une pièce de l'envoi direct de l'accueil.
-    var ciblePhoto by remember { mutableStateOf<CiblePhoto>(CiblePhoto.NouvelleDepense) }
+    // La demande porte aussi le choix « une page ou plusieurs ».
+    var demandePhoto by remember { mutableStateOf<DemandePhoto?>(null) }
     // La photo en cours servira-t-elle un justificatif de plusieurs pages ?
     // La question est posée au moment de prendre la photo, pas après.
     var plusieursPages by remember { mutableStateOf(false) }
@@ -199,24 +199,18 @@ private fun RacineContenu(
     var pieceEnGrand by remember { mutableStateOf<String?>(null) }
     var apresGrand by remember { mutableStateOf<Depense?>(null) }
 
-    val launcherPhoto = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicture(),
-    ) { reussi ->
-        val uri = uriPhoto
-        val cible = ciblePhoto
-        val plusieurs = plusieursPages
-        ciblePhoto = CiblePhoto.NouvelleDepense
-        plusieursPages = false
-        if (reussi && uri != null) {
-            when (cible) {
-                // Page 2, 3… d'un justificatif déjà enregistré.
-                is CiblePhoto.PageDepense -> vm.ajouterPageJustificatif(cible.depenseId, uri)
-                // Page de plus sur une pièce de l'envoi direct.
-                is CiblePhoto.PageEnvoi -> vm.ajouterPageEnvoi(cible.pieceId, uri)
-                // Photo prise pour l'envoi direct : aucune dépense créée.
-                CiblePhoto.NouvellePieceEnvoi -> vm.ajouterPhotoEnvoi(uri)
-                CiblePhoto.NouvelleDepense -> vm.traiterJustificatif(uri, plusieursPages = plusieurs)
-            }
+    // Une photo validée suit exactement le circuit d'une photo de galerie :
+    // même stockage, même OCR, même rattachement à la dépense.
+    fun livrerPhoto(fichier: File, demande: DemandePhoto) {
+        val uri = Uri.fromFile(fichier)
+        when (val cible = demande.cible) {
+            // Page 2, 3… d'un justificatif déjà enregistré.
+            is CiblePhoto.PageDepense -> vm.ajouterPageJustificatif(cible.depenseId, uri)
+            // Page de plus sur une pièce de l'envoi direct.
+            is CiblePhoto.PageEnvoi -> vm.ajouterPageEnvoi(cible.pieceId, uri)
+            // Photo prise pour l'envoi direct : aucune dépense créée.
+            CiblePhoto.NouvellePieceEnvoi -> vm.ajouterPhotoEnvoi(uri)
+            CiblePhoto.NouvelleDepense -> vm.traiterJustificatif(uri, plusieursPages = demande.plusieurs)
         }
     }
 
@@ -244,13 +238,8 @@ private fun RacineContenu(
     }
 
     fun prendrePhoto(cible: CiblePhoto = CiblePhoto.NouvelleDepense, plusieurs: Boolean = false) {
-        val dossier = File(context.cacheDir, "photos").apply { mkdirs() }
-        val fichier = File(dossier, "photo-${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", fichier)
-        uriPhoto = uri
-        ciblePhoto = cible
         plusieursPages = plusieurs
-        launcherPhoto.launch(uri)
+        demandePhoto = DemandePhoto(cible, plusieurs)
     }
 
     /** Hands a file to another app; mail is pre-addressed from the settings. */
@@ -665,6 +654,19 @@ private fun RacineContenu(
         )
     }
 
+    // Prise de vue intégrée : grille d'alignement sur l'aperçu, puis recadrage
+    // des coins avant d'enregistrer. Elle passe devant les fenêtres déjà
+    // ouvertes (envoi rapide), puisqu'elle est composée après elles.
+    demandePhoto?.let { demande ->
+        DialoguePriseDeVue(
+            onFermer = { demandePhoto = null },
+            onPhoto = { fichier ->
+                demandePhoto = null
+                livrerPhoto(fichier, demande)
+            },
+        )
+    }
+
     // Ouverture « en grand d'abord » : la pièce s'affiche, puis le formulaire
     // s'ouvre à la fermeture (option du paramétrage).
     pieceEnGrand?.let { nom ->
@@ -890,6 +892,9 @@ private fun DialogueMiseAJour(
         UpdateManager.State.Idle -> Unit
     }
 }
+
+/** Une prise de vue demandée : sa destination et le nombre de pages prévu. */
+data class DemandePhoto(val cible: CiblePhoto, val plusieurs: Boolean)
 
 /**
  * Ce que devient la prochaine photo prise dans l'app.

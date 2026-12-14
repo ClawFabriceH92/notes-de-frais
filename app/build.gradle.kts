@@ -57,8 +57,8 @@ android {
         applicationId = "com.trucdecomptable.notesdefrais"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-         versionName = "1.25.3"
+        versionCode = 48
+         versionName = "1.26.0"
         resourceConfigurations += listOf("fr")
     }
 
@@ -118,6 +118,14 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // Aperçu de l'appareil photo dans l'application : c'est la seule façon
+    // d'afficher une grille d'alignement et d'enchaîner sur le recadrage.
+    val cameraX = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraX")
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
 
     // On-device OCR, no network, no data leaving the phone
     implementation("com.google.mlkit:text-recognition:16.0.1")
