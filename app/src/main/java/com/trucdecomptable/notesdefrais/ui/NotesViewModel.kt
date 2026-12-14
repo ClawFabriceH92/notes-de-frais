@@ -870,7 +870,11 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * or date opens a form; anything else is saved straight away and can be
      * corrected from the list.
      */
-    fun traiterJustificatif(uri: Uri, plusieursPages: Boolean = false) {
+    fun traiterJustificatif(
+        uri: Uri,
+        plusieursPages: Boolean = false,
+        recadrageManuel: Boolean = false,
+    ) {
         val projet = _projet.value
         if (projet == null) {
             _message.value = "Ouvre d'abord un projet"
@@ -882,7 +886,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             refuserProjetCloture()
             return
         }
-        viewModelScope.launch { enregistrerJustificatif(uri, plusieursPages) }
+        viewModelScope.launch { enregistrerJustificatif(uri, plusieursPages, recadrageManuel) }
     }
 
     /**
@@ -891,7 +895,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
      * de la MÊME dépense au lieu d'en créer une nouvelle, et l'export les
      * réunira dans un seul PDF.
      */
-    fun ajouterPageJustificatif(depenseId: Long, uri: Uri) {
+    fun ajouterPageJustificatif(depenseId: Long, uri: Uri, recadrageManuel: Boolean = false) {
         viewModelScope.launch {
             _traitement.value = true
             try {
@@ -903,7 +907,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         ReceiptOcr.lire(
                             getApplication(),
                             fichier,
-                            recadrage = _parametres.value.recadrageAuto,
+                            recadrage = _parametres.value.recadrageAuto && !recadrageManuel,
                         )
                     }.onFailure { Diag.record("page/recadrage", it) }
                 }
@@ -952,7 +956,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private var prochainIdEnvoi = 1L
 
     /** Photographie une pièce de plus pour l'envoi direct (sa première page). */
-    fun ajouterPhotoEnvoi(uri: Uri) {
+    fun ajouterPhotoEnvoi(uri: Uri, recadrageManuel: Boolean = false) {
         viewModelScope.launch {
             _traitement.value = true
             try {
@@ -962,7 +966,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         ReceiptOcr.lire(
                             getApplication(),
                             fichier,
-                            recadrage = _parametres.value.recadrageAuto,
+                            recadrage = _parametres.value.recadrageAuto && !recadrageManuel,
                         )
                     }.onFailure { Diag.record("envoi/recadrage", it) }
                 }
@@ -979,7 +983,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Ajoute une page (photo 2, 3…) à une pièce de l'envoi direct. */
-    fun ajouterPageEnvoi(pieceId: Long, uri: Uri) {
+    fun ajouterPageEnvoi(pieceId: Long, uri: Uri, recadrageManuel: Boolean = false) {
         viewModelScope.launch {
             _traitement.value = true
             try {
@@ -989,7 +993,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                         ReceiptOcr.lire(
                             getApplication(),
                             fichier,
-                            recadrage = _parametres.value.recadrageAuto,
+                            recadrage = _parametres.value.recadrageAuto && !recadrageManuel,
                         )
                     }.onFailure { Diag.record("envoi/page", it) }
                 }
@@ -1091,18 +1095,24 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { liste.forEach { enregistrerJustificatif(it) } }
     }
 
-    private suspend fun enregistrerJustificatif(uri: Uri, plusieursPages: Boolean = false) {
+    private suspend fun enregistrerJustificatif(
+        uri: Uri,
+        plusieursPages: Boolean = false,
+        recadrageManuel: Boolean = false,
+    ) {
         val projet = _projet.value ?: return
         _traitement.value = true
         try {
             val fichier = withContext(Dispatchers.IO) { ReceiptOcr.stocker(getApplication(), uri) }
             // Les blocs de texte lus par l'OCR servent aussi à ne garder que le
             // ticket : le fond de la photo (bureau, main, table) est coupé.
+            // Un recadrage fait à la main ne se refait pas par-dessus : le
+            // cadrage choisi par l'utilisateur est celui qui part en compta.
             val lecture = runCatching {
                 ReceiptOcr.lire(
                     getApplication(),
                     fichier,
-                    recadrage = _parametres.value.recadrageAuto,
+                    recadrage = _parametres.value.recadrageAuto && !recadrageManuel,
                 )
             }
                 .onFailure { Diag.record("ocr/texte", it) }

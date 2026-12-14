@@ -98,7 +98,8 @@ private object ReglagesPhoto {
 @Composable
 fun DialoguePriseDeVue(
     onFermer: () -> Unit,
-    onPhoto: (File) -> Unit,
+    /** [recadre] vaut vrai quand le cadre a été resserré : l'OCR ne recadre plus. */
+    onPhoto: (File, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val portee = rememberCoroutineScope()
@@ -180,10 +181,13 @@ fun DialoguePriseDeVue(
                     },
                     onValider = { bitmap ->
                         val origine = brute
+                        // Mêmes dimensions que l'image source = rien n'a été
+                        // coupé : le recadrage automatique garde ses droits.
+                        val recadre = bitmap.width != photo.width || bitmap.height != photo.height
                         portee.launch {
                             val fichier = withContext(Dispatchers.IO) { ecrirePhoto(context, bitmap) }
                             origine?.delete()
-                            onPhoto(fichier)
+                            onPhoto(fichier, recadre)
                         }
                     },
                 )

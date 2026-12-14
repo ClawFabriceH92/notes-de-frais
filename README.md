@@ -35,12 +35,13 @@ justificatif, un ZIP en sortie (récap Excel + PDF renommés).
   de l'export, mais garde sa pièce jointe et se restaure en un tap. La
   suppression définitive (ou « Vider ») efface la dépense et son fichier, avec
   confirmation.
-- **Prise de vue intégrée** (v1.26.0) : l'aperçu de l'appareil photo est dans
+- **Prise de vue intégrée** (v1.26.0, recadrage respecté en v1.26.1) : l'aperçu de l'appareil photo est dans
   l'application, avec une **grille** d'alignement (trois tiers, activable) et un
   **recadrage** juste après la photo : quatre coins à glisser, rotation par pas
   de 90°, « Toute la photo » pour revenir au cadre entier. La pièce validée suit
-  ensuite le circuit habituel (stockage, OCR, recadrage automatique selon le
-  réglage). L'appareil photo du système ne permet ni grille ni recadrage : ses
+  ensuite le circuit habituel (stockage, OCR). Un cadre resserré à la main
+  n'est **pas** recadré une seconde fois par l'OCR ; si la photo est gardée
+  entière, le recadrage automatique du réglage s'applique comme avant. L'appareil photo du système ne permet ni grille ni recadrage : ses
   réglages ne s'ouvrent pas à l'application, d'où cet aperçu maison.
 - **Capture** : appareil photo, fichier existant (photo **ou PDF**), ou
   **partage depuis une autre app** (mail, galerie, boutique) : le fichier arrive

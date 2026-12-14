@@ -201,16 +201,20 @@ private fun RacineContenu(
 
     // Une photo validée suit exactement le circuit d'une photo de galerie :
     // même stockage, même OCR, même rattachement à la dépense.
-    fun livrerPhoto(fichier: File, demande: DemandePhoto) {
+    fun livrerPhoto(fichier: File, demande: DemandePhoto, recadre: Boolean) {
         val uri = Uri.fromFile(fichier)
         when (val cible = demande.cible) {
             // Page 2, 3… d'un justificatif déjà enregistré.
-            is CiblePhoto.PageDepense -> vm.ajouterPageJustificatif(cible.depenseId, uri)
+            is CiblePhoto.PageDepense ->
+                vm.ajouterPageJustificatif(cible.depenseId, uri, recadrageManuel = recadre)
             // Page de plus sur une pièce de l'envoi direct.
-            is CiblePhoto.PageEnvoi -> vm.ajouterPageEnvoi(cible.pieceId, uri)
+            is CiblePhoto.PageEnvoi ->
+                vm.ajouterPageEnvoi(cible.pieceId, uri, recadrageManuel = recadre)
             // Photo prise pour l'envoi direct : aucune dépense créée.
-            CiblePhoto.NouvellePieceEnvoi -> vm.ajouterPhotoEnvoi(uri)
-            CiblePhoto.NouvelleDepense -> vm.traiterJustificatif(uri, plusieursPages = demande.plusieurs)
+            CiblePhoto.NouvellePieceEnvoi ->
+                vm.ajouterPhotoEnvoi(uri, recadrageManuel = recadre)
+            CiblePhoto.NouvelleDepense ->
+                vm.traiterJustificatif(uri, plusieursPages = demande.plusieurs, recadrageManuel = recadre)
         }
     }
 
@@ -660,9 +664,9 @@ private fun RacineContenu(
     demandePhoto?.let { demande ->
         DialoguePriseDeVue(
             onFermer = { demandePhoto = null },
-            onPhoto = { fichier ->
+            onPhoto = { fichier, recadre ->
                 demandePhoto = null
-                livrerPhoto(fichier, demande)
+                livrerPhoto(fichier, demande, recadre)
             },
         )
     }
